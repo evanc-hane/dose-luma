@@ -135,14 +135,16 @@ class LiveKitService:
             from livekit import api as lk_api
             # Use internal URL for server-to-server API call
             lk = lk_api.LiveKitAPI(self.api_url, self.api_key, self.api_secret)
-            await lk.agent_dispatch.create_dispatch(
-                lk_api.CreateAgentDispatchRequest(
-                    agent_name=self.agent_name,
-                    room=room_name,
-                    metadata=json.dumps({"greeting_context": greeting_context}),
+            try:
+                await lk.agent_dispatch.create_dispatch(
+                    lk_api.CreateAgentDispatchRequest(
+                        agent_name=self.agent_name,
+                        room=room_name,
+                        metadata=json.dumps({"greeting_context": greeting_context}),
+                    )
                 )
-            )
-            await lk.aclose()
+            finally:
+                await lk.aclose()
             voice_sessions.record_dispatch(room_name)
             logger.info(f"Dispatched agent {self.agent_name} to room {room_name}")
             return True

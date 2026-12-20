@@ -1,11 +1,27 @@
 import SwiftUI
-import SwiftUI
 import AVFoundation
 import Vision
 import VisionKit
 import PhotosUI
 import CoreImage
 import CoreImage.CIFilterBuiltins
+import ImageIO
+
+private extension UIImage.Orientation {
+    var visionOrientation: CGImagePropertyOrientation {
+        switch self {
+        case .up: return .up
+        case .down: return .down
+        case .left: return .left
+        case .right: return .right
+        case .upMirrored: return .upMirrored
+        case .downMirrored: return .downMirrored
+        case .leftMirrored: return .leftMirrored
+        case .rightMirrored: return .rightMirrored
+        @unknown default: return .up
+        }
+    }
+}
 
 // MARK: - Public SwiftUI entry point
 //
@@ -21,6 +37,7 @@ struct OCRScannerView: View {
     @State private var showPhotoPicker = false
     @State private var selectedPhotos: [PhotosPickerItem] = []
     @State private var isProcessingPhoto = false
+    @State private var showNoText = false
     @State private var showMultiShotMode = false
     
     var body: some View {
@@ -75,6 +92,11 @@ struct OCRScannerView: View {
                     .padding(.bottom, 40)
             }
             .navigationTitle("OCR Scanner")
+            .alert("No label text found", isPresented: $showNoText) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Try a sharper photo with the label facing the camera and good lighting.")
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -141,7 +163,7 @@ struct OCRScannerView: View {
                     continue
                 }
                 
-                let text = await performOCR(on: cgImage)
+                let text = await performOCR(on: cgImage, orientation: uiImage.imageOrientation.visionOrientation)
                 if !text.isEmpty {
                     allText.append(text)
                 }
@@ -155,6 +177,8 @@ struct OCRScannerView: View {
                     detectedText = mergedText
                     dismiss()
                 }
+            } else {
+                showNoText = true
             }
         }
     }
@@ -243,7 +267,7 @@ struct OCRScannerView: View {
         return final.joined(separator: "\n")
     }
     
-    private func performOCR(on image: CGImage) async -> String {
+    private func performOCR(on image: CGImage, orientation: CGImagePropertyOrientation) async -> String {
         // Try enhanced preprocessing for better OCR results
         let processedImage = await enhanceImageForOCR(image)
         
@@ -256,7 +280,7 @@ struct OCRScannerView: View {
         // Enable automatic language detection for better accuracy
         request.automaticallyDetectsLanguage = true
         
-        let handler = VNImageRequestHandler(cgImage: processedImage, options: [:])
+        let handler = VNImageRequestHandler(cgImage: processedImage, orientation: orientation, options: [:])
         
         do {
             try handler.perform([request])
@@ -334,6 +358,7 @@ struct MultiShotCameraView: View {
     @State private var ocrResults: [String] = []
     @State private var isProcessing = false
     @State private var showPreview = false
+    @State private var showNoText = false
     
     var body: some View {
         ZStack {
@@ -437,18 +462,24 @@ struct MultiShotCameraView: View {
                 }
             )
         }
+        .alert("No label text found", isPresented: $showNoText) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Retake the label photos in good lighting.")
+        }
     }
     
     private func handleCapture(_ image: UIImage) {
+        guard !isProcessing else { return }
+        isProcessing = true
         capturedImages.append(image)
         
         // Process OCR in background
         Task {
-            isProcessing = true
             defer { isProcessing = false }
             
             guard let cgImage = image.cgImage else { return }
-            let text = await performOCR(on: cgImage)
+            let text = await performOCR(on: cgImage, orientation: image.imageOrientation.visionOrientation)
             
             await MainActor.run {
                 ocrResults.append(text)
@@ -459,11 +490,16 @@ struct MultiShotCameraView: View {
     private func finalizeMultiShot() {
         // Merge all OCR results
         let merged = mergeOCRResults(ocrResults)
+        guard !merged.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            showPreview = false
+            showNoText = true
+            return
+        }
         detectedText = merged
         dismiss()
     }
     
-    private func performOCR(on image: CGImage) async -> String {
+    private func performOCR(on image: CGImage, orientation: CGImagePropertyOrientation) async -> String {
         // Use the same OCR logic as the main scanner
         let processedImage = await enhanceImageForOCR(image)
         
@@ -474,7 +510,7 @@ struct MultiShotCameraView: View {
         request.recognitionLanguages = ["en-US"]
         request.automaticallyDetectsLanguage = true
         
-        let handler = VNImageRequestHandler(cgImage: processedImage, options: [:])
+        let handler = VNImageRequestHandler(cgImage: processedImage, orientation: orientation, options: [:])
         
         do {
             try handler.perform([request])

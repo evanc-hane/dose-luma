@@ -69,7 +69,7 @@ final class ServerConfiguration: ObservableObject {
     // DoseLuma talks to one backend, at a fixed address — there is no
     // discovery, and the app intentionally has no UI for entering or
     // changing a server address. Update these constants to repoint it.
-    static let fixedHost = "127.0.0.1"
+    static let fixedHost = Bundle.main.object(forInfoDictionaryKey: "DoseLumaBackendHost") as? String ?? "127.0.0.1"
     static let fixedPort = 8801
 
     // MARK: Init

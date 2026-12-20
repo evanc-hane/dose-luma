@@ -9,7 +9,7 @@ DoseLuma is a safety-oriented, multimodal medication-assistance platform for hom
 
 The project focuses on the engineering work around applied ML: constructing an evaluation set, designing deterministic fallbacks, instrumenting latency, serving model-backed decisions through APIs, and handling failures in a privacy-sensitive workflow.
 
-> Portfolio prototype only. DoseLuma is not a medical device and does not recommend medication or dosage.
+> DoseLuma is a prototype medication adherence system and does not recommend medication or dosage.
 
 ## ML and systems highlights
 
@@ -156,6 +156,22 @@ The default benchmark evaluates the deterministic fallback without requiring an 
 2. Configure an Apple development team and replace the example bundle identifiers if needed.
 3. Run the iOS target on a physical device for Camera and HealthKit access.
 4. Start the watchOS companion or macOS coordinator as required.
+
+For physical iPhone testing, set `DoseLumaBackendHost` in `ios/DoseLuma-IOS-Info.plist`
+to the backend computer's LAN address before building. Set `LIVEKIT_NODE_IP` in
+the root `.env` to that same reachable address when running Docker. Connect both
+devices to the same network. The default loopback address is for local testing.
+
+### Feature verification
+
+- Medication label OCR: open Medications, select Scan Label, take photos or choose
+  images from the photo library, then review the extracted text and prefilled
+  medication fields before saving. Camera and microphone permissions are required
+  for their respective features.
+- ALI voice assistant: configure the Cerebras and ElevenLabs credentials in `.env`,
+  run LiveKit, the backend and agent, then open the Voice tab and start a call.
+  Confirm that ALI greets the user, receives speech and responds aloud. Use a test
+  medication schedule to verify adherence reporting.
 
 ## Roadmap
 

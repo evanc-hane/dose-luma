@@ -62,6 +62,14 @@ class TestDispatchCooldown(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(mock_lk.agent_dispatch.create_dispatch.call_count, 2)
 
+    async def test_failed_dispatch_closes_client_and_can_retry(self) -> None:
+        mock_lk, mock_lk_api_module = self._mock_lk_api()
+        mock_lk.agent_dispatch.create_dispatch.side_effect = [RuntimeError("offline"), None]
+        with mock.patch.dict(sys.modules, {"livekit.api": mock_lk_api_module}):
+            self.assertFalse(await self.service.dispatch_agent("room-a"))
+            self.assertTrue(await self.service.dispatch_agent("room-a"))
+        self.assertEqual(mock_lk.aclose.await_count, 2)
+
     async def test_dispatch_again_after_cooldown_expires(self) -> None:
         mock_lk, mock_lk_api_module = self._mock_lk_api()
         with mock.patch.dict(sys.modules, {"livekit.api": mock_lk_api_module}):

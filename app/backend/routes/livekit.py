@@ -111,6 +111,7 @@ async def connect(request: LiveKitConnectRequest, http_request: Request):
             logger.info("[Connect] Agent dispatched successfully")
         else:
             logger.warning("[Connect] Agent dispatch failed or agent not running")
+            raise HTTPException(status_code=503, detail="Voice assistant dispatch unavailable; retry shortly")
 
         voice_sessions.record_session(request.user_identity, room_name, connection_details["url"])
 

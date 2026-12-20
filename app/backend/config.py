@@ -19,6 +19,11 @@ import functools
 import json
 import os
 from pathlib import Path
+from dotenv import load_dotenv
+
+# Load local configuration before module-level services read environment values.
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
+load_dotenv(Path(__file__).resolve().parent / ".env")
 
 # Prefer an explicit override so external agents (e.g. ~/repos/livekit-agent)
 # can point at this repo's root config without hard-coding paths.
@@ -83,7 +88,8 @@ def speech_base_url() -> str:
 
 
 def stt_model() -> str:
-    return _section("stt")["model"]
+    cfg = _section("stt")
+    return cfg["model"] if "model" in cfg else cfg["model_id"]
 
 
 def stt_detect_language() -> bool:

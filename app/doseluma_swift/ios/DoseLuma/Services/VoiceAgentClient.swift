@@ -43,6 +43,10 @@ enum VoiceAgentClient {
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw URLError(.badServerResponse)
         }
-        return try JSONDecoder().decode(LiveKitConnectResponse.self, from: data)
+        let connection = try JSONDecoder().decode(LiveKitConnectResponse.self, from: data)
+        guard connection.agentDispatched else {
+            throw URLError(.resourceUnavailable)
+        }
+        return connection
     }
 }
