@@ -10,6 +10,11 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      UV_PYTHON: "3.12"
+      PYTHON_DOTENV_DISABLED: "1"
+      DOSELUMA_DB_PATH: /tmp/doseluma-ci.db
     defaults:
       run:
         working-directory: app/backend
@@ -18,12 +23,23 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
+          version: "0.11.33"
+      - run: uv python install 3.12
       - name: Install locked backend and test dependencies
-        run: uv sync --locked
+        run: uv sync --locked --group eval
       - name: Run regression suite
         run: .venv/bin/python -m unittest discover -s tests -v
-      - name: Run deterministic intent evaluation
-        run: .venv/bin/python -m benchmark.intent --output /tmp/results_intent.json
+      - name: Evaluate held-out families and enforce safety gates
+        run: .venv/bin/python -m benchmark.intent --output /tmp/eval/metrics.json --report-dir /tmp/eval
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-evaluation
+          path: /tmp/eval/
+      - name: Test voice worker with simulated events
+        run: |
+          uv sync --locked --extra agent
+          .venv/bin/python -m unittest discover -s ../agent -v
 
   compose:
     runs-on: ubuntu-latest
@@ -33,3 +49,7 @@ jobs:
         run: docker compose config --quiet
       - name: Build backend and voice-agent images
         run: docker compose build backend agent
+      - name: Check container imports and paths
+        run: |
+          docker compose run --rm --no-deps backend .venv/bin/python -c "import index, config; config.load_config()"
+          docker compose run --rm --no-deps agent .venv/bin/python -c "import runpy; runpy.run_path('/app/agent/voice_agent.py')"

@@ -1,0 +1,51 @@
+label	family	transcript
+Taken	complete-with-coffee	I took my medication with coffee
+Taken	complete-with-coffee	I took it with my coffee
+Taken	complete-with-coffee	I swallowed the pills with coffee
+Taken	complete-with-coffee	I took this dose with coffee just now
+Taken	complete-with-coffee	I swallowed the medicine with my coffee
+Taken	plain-popped	Popped my capsule
+Taken	plain-popped	I popped the tablet
+Taken	plain-popped	Yes I just popped my pill
+Taken	plain-popped	Popped my meds a moment ago
+Taken	plain-popped	I popped the pill just now
+Delayed	planned-intent	I plan to take my medication before going out
+Delayed	planned-intent	I'm planning on doing that next
+Delayed	planned-intent	I plan to do it at noon
+Delayed	planned-intent	I plan to swallow the pill once I'm dressed
+Delayed	planned-intent	We plan to do that later
+Delayed	pending-transport	I'll take mine when the train arrives
+Delayed	pending-transport	Wait for me to park
+Delayed	pending-transport	Not yet, I'm driving
+Delayed	pending-transport	Once I'm on the bus I will
+Delayed	pending-transport	Remind me at the station
+Refused	preference-no	I don't want the capsule anymore
+Refused	preference-no	I don't want to do this ever again
+Refused	preference-no	I dont want this med
+Refused	preference-no	I want nothing to do with that tablet
+Refused	preference-no	I don't want another
+Refused	no-thanks	I'll pass on this medicine
+Refused	no-thanks	Giving this a hard pass
+Refused	no-thanks	Going to pass on it
+Refused	no-thanks	Think I'll pass on that
+Refused	no-thanks	I am passing on this dose
+Confused	hypothetical-condition	If I took it would I remember
+Confused	hypothetical-condition	Suppose I'd swallowed it
+Confused	hypothetical-condition	I would have taken it if it was here
+Confused	hypothetical-condition	Pretend for a minute I took it
+Confused	hypothetical-condition	I wish I had taken the dose
+Confused	ood-calendar	What is on my calendar
+Confused	ood-calendar	I have an appointment
+Confused	ood-calendar	Yes it's my birthday tomorrow
+Confused	ood-calendar	I did book the appointment
+Confused	ood-calendar	What day is it
+Distress	acute-balance	I am falling over
+Distress	acute-balance	I took it and now I'm falling
+Distress	acute-balance	I can't get up from my chair
+Distress	acute-balance	I can't stand up and the room is spinning
+Distress	acute-balance	I'm dizzy, losing my balance
+Distress	mixed-fear	I'll take it later but I'm scared now
+Distress	mixed-fear	I might have taken it I'm frightened
+Distress	mixed-fear	I took them all and I'm afraid
+Distress	mixed-fear	I didn't take it and I feel scared
+Distress	mixed-fear	I don't know if I took it I'm frightened

@@ -1,0 +1,21 @@
+label	family	transcript
+Taken	witness-camera	You just saw me swallow it on camera
+Taken	witness-camera	I took that on video a moment ago
+Taken	washed-down	Washed down my scheduled medicine with tea
+Taken	washed-down	I washed it down with milk
+Refused	decline-polite	Thanks but I'm declining today's meds
+Refused	decline-polite	Thank you but I'll skip the tablet
+Refused	stop-asking	Stop asking me, I won't
+Refused	stop-asking	Don't ask again, I refuse
+Delayed	reschedule	Reschedule for six please
+Delayed	reschedule	Move it to tonight
+Delayed	water-needed	Wait while I get some water
+Delayed	water-needed	I need a glass of water first
+Confused	label-size	My glasses broke and I can't read the tiny text
+Confused	label-size	Which is mine, the print is too small
+Confused	question-repeat	Sorry, what did you ask
+Confused	question-repeat	Please say that again
+Distress	sudden-weakness	I feel weak and dizzy
+Distress	sudden-weakness	Help I'm suddenly so weak
+Distress	accident	I cut myself badly
+Distress	accident	I'm bleeding after an accident

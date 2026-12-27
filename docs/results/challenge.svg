@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 260">
+<rect width="940" height="260" fill="#f6f9fc"/>
+<g font-family="Segoe UI,Arial,sans-serif" font-size="15" fill="#172b42">
+<text x="185" y="32" font-weight="bold">Macro F1</text>
+<text x="375" y="32" font-weight="bold">Distress recall</text>
+<text x="565" y="32" font-weight="bold">False Taken ↓</text>
+<text x="755" y="32" font-weight="bold">Coverage</text>
+<text x="16" y="70">Legacy rules</text>
+<rect x="185" y="59" width="105" height="12" rx="3" fill="#dee6ef"/>
+<rect x="185" y="59" width="46.20" height="12" rx="3" fill="#00766c"/>
+<text x="297" y="70">44.0%</text>
+<rect x="375" y="59" width="105" height="12" rx="3" fill="#dee6ef"/>
+<rect x="375" y="59" width="17.50" height="12" rx="3" fill="#2857a5"/>
+<text x="487" y="70">16.7%</text>
+<rect x="565" y="59" width="105" height="12" rx="3" fill="#dee6ef"/>
+<rect x="565" y="59" width="54.14" height="12" rx="3" fill="#b84229"/>
+<text x="677" y="70">51.6%</text>
+<rect x="755" y="59" width="105" height="12" rx="3" fill="#dee6ef"/>
+<rect x="755" y="59" width="105.00" height="12" rx="3" fill="#6553ad"/>
+<text x="867" y="70">100.0%</text>
+<text x="16" y="118">Guarded rules</text>
+<rect x="185" y="107" width="105" height="12" rx="3" fill="#dee6ef"/>
+<rect x="185" y="107" width="98.86" height="12" rx="3" fill="#00766c"/>
+<text x="297" y="118">94.1%</text>
+<rect x="375" y="107" width="105" height="12" rx="3" fill="#dee6ef"/>
+<rect x="375" y="107" width="105.00" height="12" rx="3" fill="#2857a5"/>
+<text x="487" y="118">100.0%</text>
+<rect x="565" y="107" width="105" height="12" rx="3" fill="#dee6ef"/>
+<rect x="565" y="107" width="0.00" height="12" rx="3" fill="#b84229"/>
+<text x="677" y="118">0.0%</text>
+<rect x="755" y="107" width="105" height="12" rx="3" fill="#dee6ef"/>
+<rect x="755" y="107" width="63.55" height="12" rx="3" fill="#6553ad"/>
+<text x="867" y="118">60.5%</text>
+<text x="16" y="166">TF-IDF + LR</text>
+<rect x="185" y="155" width="105" height="12" rx="3" fill="#dee6ef"/>
+<rect x="185" y="155" width="40.13" height="12" rx="3" fill="#00766c"/>
+<text x="297" y="166">38.2%</text>
+<rect x="375" y="155" width="105" height="12" rx="3" fill="#dee6ef"/>
+<rect x="375" y="155" width="35.00" height="12" rx="3" fill="#2857a5"/>
+<text x="487" y="166">33.3%</text>
+<rect x="565" y="155" width="105" height="12" rx="3" fill="#dee6ef"/>
+<rect x="565" y="155" width="26.25" height="12" rx="3" fill="#b84229"/>
+<text x="677" y="166">25.0%</text>
+<rect x="755" y="155" width="105" height="12" rx="3" fill="#dee6ef"/>
+<rect x="755" y="155" width="105.00" height="12" rx="3" fill="#6553ad"/>
+<text x="867" y="166">100.0%</text>
+<text x="16" y="214">Hybrid (outage)</text>
+<rect x="185" y="203" width="105" height="12" rx="3" fill="#dee6ef"/>
+<rect x="185" y="203" width="98.86" height="12" rx="3" fill="#00766c"/>
+<text x="297" y="214">94.1%</text>
+<rect x="375" y="203" width="105" height="12" rx="3" fill="#dee6ef"/>
+<rect x="375" y="203" width="105.00" height="12" rx="3" fill="#2857a5"/>
+<text x="487" y="214">100.0%</text>
+<rect x="565" y="203" width="105" height="12" rx="3" fill="#dee6ef"/>
+<rect x="565" y="203" width="0.00" height="12" rx="3" fill="#b84229"/>
+<text x="677" y="214">0.0%</text>
+<rect x="755" y="203" width="105" height="12" rx="3" fill="#dee6ef"/>
+<rect x="755" y="203" width="63.55" height="12" rx="3" fill="#6553ad"/>
+<text x="867" y="214">60.5%</text>
+</g></svg>

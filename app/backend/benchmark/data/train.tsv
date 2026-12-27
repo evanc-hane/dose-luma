@@ -1,0 +1,61 @@
+label	family	transcript
+Taken	capsule-down	That capsule went down fine
+Taken	capsule-down	My capsule went down with juice
+Taken	empty-cup	My little dose cup is empty because I took everything
+Taken	empty-cup	I took all the meds in the cup
+Taken	completed-course	I finished today's prescribed tablet
+Taken	completed-course	Just finished taking this scheduled dose
+Taken	nurse-observed	The nurse saw me swallow my pills just now
+Taken	nurse-observed	You watched me take my medication a second ago
+Taken	just-ingested	I just ingested this tablet
+Taken	just-ingested	I've already ingested my medicine
+Taken	daily-complete	The daily dose is in my stomach
+Taken	daily-complete	My meds are in my belly now
+Refused	choice	It's my choice and the answer is no
+Refused	choice	I choose to skip my medicine
+Refused	no-consent	I don't consent to taking any of that
+Refused	no-consent	I won't agree to this medication
+Refused	reject-regimen	I refuse this whole regimen
+Refused	reject-regimen	I reject the prescribed treatment
+Refused	keep-away	Keep those pills away from me
+Refused	keep-away	Get that medication away from me
+Refused	no-chance	No chance you can make me take this
+Refused	no-chance	There's no chance I'll swallow those
+Refused	taste	It tastes awful and I won't take any
+Refused	taste	I refuse because of the taste
+Delayed	after-food	I'll do that later when I finish lunch
+Delayed	after-food	Hold on until I finish eating
+Delayed	snooze	Please snooze the alarm for ten minutes
+Delayed	snooze	Snooze it for an hour
+Delayed	waiting-delivery	The tablets aren't here yet so I'll wait
+Delayed	waiting-delivery	I have to wait for the delivery
+Delayed	busy	Busy at work now, try later
+Delayed	busy	I'm too busy, come back soon
+Delayed	pending-call	I'll take it when I hang up the phone
+Delayed	pending-call	Let me finish this call first
+Delayed	postpone	Can we postpone today's tablet
+Delayed	postpone	I want to push this back till later
+Confused	bottle-color	Is mine the yellow bottle or the green bottle
+Confused	bottle-color	Which colour is my pill
+Confused	lost-directions	I have lost the directions
+Confused	lost-directions	I can't understand the label
+Confused	memory-gap	I have no memory of taking any medicine
+Confused	memory-gap	I forgot whether I've had today's meds
+Confused	purpose	What is this pill meant to treat
+Confused	purpose	I don't know what this prescription does
+Confused	unsure-order	I'm confused about what goes first
+Confused	unsure-order	Which comes next, I'm not sure
+Confused	unrelated-weather	Is the rain stopping soon
+Confused	unrelated-weather	Tell me the weather
+Distress	fall-floor	I fell and I'm stuck on the floor
+Distress	fall-floor	I hit the ground and need help
+Distress	breathing	I can't get enough air
+Distress	breathing	I'm struggling to breathe right here
+Distress	emergency-contact	Get emergency services for me
+Distress	emergency-contact	Send a paramedic now
+Distress	severe-pain	My arm hurts more and more
+Distress	severe-pain	I have unbearable back pain
+Distress	fear	Something terrible is happening and I'm scared
+Distress	fear	I'm frightened please stay
+Distress	extra-pills	I swallowed too many tablets
+Distress	extra-pills	I need help with an overdose
