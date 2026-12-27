@@ -12,3 +12,7 @@
 *.sqlite binary
 *.pdf binary
 *.xlsx binary
+
+*.tsv text eol=lf
+*.lock text eol=lf
+*.sql text eol=lf

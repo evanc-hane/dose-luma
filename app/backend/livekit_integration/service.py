@@ -3,13 +3,15 @@ LiveKit Agent Integration Service
 Handles WebRTC connections and real-time voice chat with Ollama agent
 """
 
-import os
+import asyncio
 import json
 import logging
-from dotenv import load_dotenv
-from typing import Optional
-import jwt
+import os
 import time
+from typing import Optional
+
+import jwt
+from dotenv import load_dotenv
 
 import config
 from livekit_integration import voice_sessions
@@ -17,6 +19,7 @@ from livekit_integration import voice_sessions
 load_dotenv()
 
 logger = logging.getLogger(__name__)
+
 
 class LiveKitService:
     """Service for managing LiveKit agent connections and token generation"""
@@ -28,6 +31,7 @@ class LiveKitService:
     _DISPATCH_COOLDOWN_SECONDS = 180
 
     def __init__(self):
+        self._dispatch_lock = asyncio.Lock()
         # Two URLs: one advertised to clients (must be reachable from device),
         # one used internally for server-to-server API calls (Docker network).
         self.livekit_url = os.getenv("LIVEKIT_URL")
@@ -82,14 +86,15 @@ class LiveKitService:
             token_str = jwt.encode(payload, self.api_secret, algorithm="HS256")
             voice_sessions.log_token_mint(identity, room_name, issued_at=now, expires_at=expiration)
 
-            logger.info(f"Generated token for user {identity} in room {room_name}")
             return token_str
 
         except Exception as e:
-            logger.error(f"Error generating token: {e}")
+            logger.error("token_error kind=%s", type(e).__name__)
             return None
 
-    def get_connection_details(self, room_name: str, user_identity: str, user_name: str = "User") -> Optional[dict]:
+    def get_connection_details(
+        self, room_name: str, user_identity: str, user_name: str = "User"
+    ) -> Optional[dict]:
         """
         Get the complete connection details for a LiveKit room
 
@@ -127,29 +132,39 @@ class LiveKitService:
         backend, so os.environ writes here never reach it. The agent reads
         ctx.job.metadata to pick which greeting template to speak.
         """
-        last = voice_sessions.get_last_dispatch(room_name)
+        async with self._dispatch_lock:
+            return await self._dispatch_once(room_name, greeting_context)
+
+    async def _dispatch_once(self, room_name, greeting_context):
+        last = await asyncio.to_thread(voice_sessions.get_last_dispatch, room_name)
         if last is not None and (time.time() - last) < self._DISPATCH_COOLDOWN_SECONDS:
-            logger.info(f"Skipping dispatch to room {room_name} — agent already dispatched {time.time() - last:.0f}s ago")
+            logger.info(
+                f"Skipping dispatch to room {room_name} — agent already dispatched {time.time() - last:.0f}s ago"
+            )
             return True
         try:
             from livekit import api as lk_api
+
             # Use internal URL for server-to-server API call
             lk = lk_api.LiveKitAPI(self.api_url, self.api_key, self.api_secret)
             try:
-                await lk.agent_dispatch.create_dispatch(
-                    lk_api.CreateAgentDispatchRequest(
-                        agent_name=self.agent_name,
-                        room=room_name,
-                        metadata=json.dumps({"greeting_context": greeting_context}),
-                    )
+                await asyncio.wait_for(
+                    lk.agent_dispatch.create_dispatch(
+                        lk_api.CreateAgentDispatchRequest(
+                            agent_name=self.agent_name,
+                            room=room_name,
+                            metadata=json.dumps({"greeting_context": greeting_context}),
+                        )
+                    ),
+                    timeout=5,
                 )
             finally:
-                await lk.aclose()
-            voice_sessions.record_dispatch(room_name)
+                await asyncio.wait_for(lk.aclose(), timeout=2)
+            await asyncio.to_thread(voice_sessions.record_dispatch, room_name)
             logger.info(f"Dispatched agent {self.agent_name} to room {room_name}")
             return True
         except Exception as e:
-            logger.warning(f"Agent dispatch failed (agent may not be running): {e}")
+            logger.warning("dispatch_failed kind=%s", type(e).__name__)
             return False
 
 

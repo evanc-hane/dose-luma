@@ -34,3 +34,6 @@ agent = [
 dev = [
     "httpx2>=2.9.1",
 ]
+eval = [
+    "scikit-learn==1.7.2",
+]

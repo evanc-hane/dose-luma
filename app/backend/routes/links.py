@@ -1,37 +1,42 @@
-"""Caregiver's patient roster + per-patient adherence/medications.
+"""Patient-managed caregiver access to individual snapshots."""
 
-There's no invite-code or QR pairing ceremony — every registered patient
-account is visible to every caregiver account. That matches this app's
-single-household "Walled Garden" model (see README): once you're inside,
-everyone identifies by name with no granular access control.
-"""
+from fastapi import APIRouter, Depends, HTTPException
 
-from __future__ import annotations
-
-from typing import Any
-
-from fastapi import APIRouter, Header, HTTPException
+import access
+import db
+import users
 
 router = APIRouter(prefix="/api", tags=["links"])
 
 
-def _authed_user(x_user_token: str | None) -> dict[str, Any]:
-    import users as users_mod
+@router.put("/link/caregivers/{caregiver_id}")
+def authorize(caregiver_id: str, patient=Depends(access.current)):
+    caregiver = users.find_by_id(caregiver_id)
+    if patient["role"] == "caregiver" or not caregiver or caregiver["role"] == "patient":
+        raise HTTPException(403, "Invalid pairing")
+    with db.transaction() as tx:
+        tx.execute("INSERT OR IGNORE INTO care_links VALUES (?,?)", (patient["id"], caregiver_id))
+    return {"linked": True}
 
-    if not x_user_token:
-        raise HTTPException(status_code=401, detail="Missing session token")
-    user = users_mod.find_by_token(x_user_token)
-    if not user:
-        raise HTTPException(status_code=401, detail="Invalid or expired session")
-    return user
+
+@router.delete("/link/caregivers/{caregiver_id}")
+async def revoke(caregiver_id: str, patient=Depends(access.current)):
+    from state_bus import state_bus
+
+    with db.transaction() as tx:
+        removed = tx.execute(
+            "DELETE FROM care_links WHERE patient_id=? AND caregiver_id=?", (patient["id"], caregiver_id)
+        )
+    if removed.rowcount and patient["id"] == access.owner_id():
+        await state_bus.revoke(caregiver_id)
+    return {"linked": False}
 
 
 @router.get("/link/patients")
-async def list_patients(x_user_token: str | None = Header(default=None)):
-    _authed_user(x_user_token)
-    import users as users_mod
-
-    patients = [u for u in users_mod.list_users() if u.get("role") in ("patient", "both")]
+def list_patients(user=Depends(access.current)):
+    if user["role"] == "patient":
+        raise HTTPException(403, "Caregiver access required")
+    patients = [p for p in users.list_users() if p["role"] != "caregiver" and access.linked(user, p["id"])]
     return {
         "links": [
             {
@@ -47,8 +52,9 @@ async def list_patients(x_user_token: str | None = Header(default=None)):
 
 
 @router.get("/patients/{patient_id}/adherence")
-async def patient_adherence(patient_id: str, date: str = "", x_user_token: str | None = Header(default=None)):
-    _authed_user(x_user_token)
+def patient_adherence(patient_id: str, date: str = "", user=Depends(access.current)):
+    if not access.linked(user, patient_id):
+        raise HTTPException(403, "No access to this profile")
     import mobile_sync as sync_mod
 
     snapshot = sync_mod.get_snapshot(patient_id)
@@ -61,13 +67,15 @@ async def patient_adherence(patient_id: str, date: str = "", x_user_token: str |
             "taken_at": r.get("takenAt") or None,
         }
         for r in snapshot["adherence_records"]
+        if not date or str(r.get("scheduledDate", ""))[:10] == date[:10]
     ]
     return {"records": records}
 
 
 @router.get("/patients/{patient_id}/medications")
-async def patient_medications(patient_id: str, x_user_token: str | None = Header(default=None)):
-    _authed_user(x_user_token)
+def patient_medications(patient_id: str, user=Depends(access.current)):
+    if not access.linked(user, patient_id):
+        raise HTTPException(403, "No access to this profile")
     import mobile_sync as sync_mod
 
     snapshot = sync_mod.get_snapshot(patient_id)

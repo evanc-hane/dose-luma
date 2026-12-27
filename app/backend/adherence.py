@@ -50,18 +50,6 @@ def _load_taken() -> dict[str, str]:
         conn.close()
 
 
-def _insert_taken(date: str, medication_id: str, taken_at: str) -> None:
-    conn = db.get_connection()
-    try:
-        conn.execute(
-            "INSERT INTO adherence_taken (date, medication_id, taken_at) VALUES (?, ?, ?)",
-            (date, medication_id, taken_at),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
 def _load_dismissed() -> set[str]:
     conn = db.get_connection()
     try:
@@ -96,27 +84,11 @@ def _load_missed_notified() -> set[str]:
         conn.close()
 
 
-def _add_missed_notified(date: str, medication_id: str) -> None:
-    conn = db.get_connection()
-    try:
-        conn.execute(
-            "INSERT OR IGNORE INTO adherence_missed_notified (date, medication_id) VALUES (?, ?)",
-            (date, medication_id),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def _resolve_med(medication_id: str | None) -> dict[str, Any] | None:
-    doc = load_reminders()
-    meds = doc.get("medications") or []
+def _resolve_med(medication_id: str | None, conn=None) -> dict[str, Any] | None:
+    meds = load_reminders(conn)["medications"]
     if medication_id:
         return next((m for m in meds if m["id"] == medication_id), None)
-    # Default to the next pending / first med for voice sessions without an id.
-    if meds:
-        return meds[0]
-    return None
+    return meds[0] if len(meds) == 1 else None
 
 
 def _status_for(med: dict[str, Any], date: str, taken: dict[str, str], now: datetime) -> dict[str, Any]:
@@ -157,45 +129,70 @@ def history(days: int = 7, now: datetime | None = None) -> list[dict[str, Any]]:
     for offset in range(days):
         day = now - timedelta(days=offset)
         date = _today(day)
-        result.append({
-            "date": date,
-            "medications": [_status_for(med, date, taken, now) for med in doc["medications"]],
-        })
+        result.append(
+            {
+                "date": date,
+                "medications": [_status_for(med, date, taken, now) for med in doc["medications"]],
+            }
+        )
     return result
 
 
-def is_locked(medication_id: str, now: datetime | None = None) -> bool:
+def is_locked(medication_id: str, now: datetime | None = None, conn=None) -> bool:
+    if conn is None:
+        from contextlib import closing
+
+        with closing(db.get_connection()) as reader:
+            return is_locked(medication_id, now, reader)
+    return (
+        conn.execute(
+            "SELECT 1 FROM adherence_taken WHERE date=? AND medication_id=?",
+            (_today(now or datetime.now()), medication_id),
+        ).fetchone()
+        is not None
+    )
+
+
+def mark_taken(medication_id: str, now: datetime | None = None, *, conn=None) -> dict[str, Any]:
     now = now or datetime.now()
-    return _key(_today(now), medication_id) in _load_taken()
+    date, taken_at = _today(now), now.isoformat()
+    with db.transaction(conn) as tx:
+        med = _resolve_med(medication_id, tx)
+        if not med or med["id"] != medication_id:
+            raise ValueError("Unknown medication")
+        inserted = tx.execute(
+            "INSERT INTO adherence_taken VALUES (?,?,?) ON CONFLICT(date,medication_id) DO NOTHING",
+            (date, medication_id, taken_at),
+        )
+        if not inserted.rowcount:
+            row = tx.execute(
+                "SELECT taken_at FROM adherence_taken WHERE date=? AND medication_id=?", (date, medication_id)
+            ).fetchone()
+            raise DuplicateDoseError(medication_id, row[0])
+        tx.execute("INSERT OR IGNORE INTO adherence_dismissed VALUES (?,?)", (date, medication_id))
+        tx.execute(
+            "UPDATE caregiver_alerts SET dismissed=1 WHERE id=?", (_missed_alert_id(date, medication_id),)
+        )
+        record = _status_for(med, date, {_key(date, medication_id): taken_at}, now)
+        return {**record, "duplicate": False, "ok": True}
 
 
-def mark_taken(medication_id: str, now: datetime | None = None) -> dict[str, Any]:
-    """Record today's dose as taken (Layer 1 lock).
-
-    Raises ValueError if unknown med, DuplicateDoseError if already taken.
-    """
-    now = now or datetime.now()
-    date = _today(now)
-    med = _resolve_med(medication_id)
-    if med is None or med["id"] != medication_id:
-        raise ValueError(f"Unknown medication id {medication_id!r}")
-
-    taken = _load_taken()
-    key = _key(date, medication_id)
-    if key in taken:
-        raise DuplicateDoseError(medication_id, taken[key])
-
-    taken_at = now.isoformat()
-    _insert_taken(date, medication_id, taken_at)
-    taken[key] = taken_at
-
-    # A newly-taken dose is no longer worth a missed alert.
-    _add_dismissed(date, medication_id)
-
-    record = _status_for(med, date, taken, now)
-    record["duplicate"] = False
-    record["ok"] = True
-    return record
+_ALERTS = {
+    "Refused": ("refused", "high", "Respect their decision. Offer to contact their caregiver."),
+    "Delayed": ("delayed", "normal", "Acknowledge the delay. Do not give timing advice."),
+    "Confused": ("confused", "high", "Ask one clarifying question. Do not give dosing advice."),
+    "Distress": (
+        "distress",
+        "critical",
+        "Encourage immediate human assistance. Never promise help is coming.",
+    ),
+    "NoResponse": ("no_response", "critical", "End the unanswered call."),
+    "Taken": (
+        "overdose_risk",
+        "high",
+        "This dose was already recorded. Suggest checking with a professional.",
+    ),
+}
 
 
 def apply_intent(
@@ -204,156 +201,48 @@ def apply_intent(
     medication_id: str | None = None,
     transcript: str = "",
     now: datetime | None = None,
+    conn=None,
 ) -> dict[str, Any]:
-    """Apply a classified intent and create caregiver alerts when required."""
+    """Internal transition. Public voice and inference routes validate evidence first."""
     now = now or datetime.now()
-    med = _resolve_med(medication_id)
-    if med is None:
-        raise ValueError("No medication configured")
-
-    mid = med["id"]
-    name = med["name"]
-    result: dict[str, Any] = {
-        "state": state,
-        "medication_id": mid,
-        "name": name,
-        "duplicate": False,
-        "locked": is_locked(mid, now),
-        "alert": None,
-        "action": None,
-        "agent_hint": "",
-    }
-
+    med = _resolve_med(medication_id, conn)
+    if med is None and state not in ("Distress", "NoResponse", "Confused"):
+        raise ValueError("Specify the medication for this check-in")
+    mid, name = (med["id"], med["name"]) if med else ("", "Check-in")
+    result = dict(
+        state=state,
+        medication_id=mid,
+        name=name,
+        duplicate=False,
+        locked=is_locked(mid, now, conn),
+        alert=None,
+        action="alerted",
+    )
     if state == "Taken":
-        if is_locked(mid, now):
-            # Layer 2 — duplicate dose attempt
-            alert = caregiver_notify.create_alert(
-                alert_type="overdose_risk",
-                medication_id=mid,
-                name=name,
-                intent="Taken",
-                message=(
-                    f"Possible double dose: patient indicated taking {name} again "
-                    f"after it was already logged. Transcript: {transcript!r}"
-                ),
-                priority="high",
-                now=now,
+        try:
+            record = mark_taken(mid, now, conn=conn)
+        except DuplicateDoseError:
+            result.update(duplicate=True, locked=True, action="overdose_escalated")
+        else:
+            return dict(
+                result,
+                locked=True,
+                action="marked_taken",
+                record=record,
+                agent_hint="Confirm that this dose was logged.",
             )
-            result["duplicate"] = True
-            result["action"] = "overdose_escalated"
-            result["alert"] = alert
-            result["agent_hint"] = (
-                "Gently warn them this dose was already recorded earlier today, "
-                "ask them not to take another, and say you are letting their caregiver know."
-            )
-            return result
-
-        record = mark_taken(mid, now)
-        result["locked"] = True
-        result["action"] = "marked_taken"
-        result["record"] = record
-        result["agent_hint"] = (
-            "Warmly acknowledge they took their medication, then keep the "
-            "conversation going naturally with one brief, caring question "
-            "about their day (e.g. how they're feeling, what they're up to "
-            "today) — don't just end the call after confirming the dose."
-        )
-        return result
-
-    if state == "Refused":
-        alert = caregiver_notify.create_alert(
-            alert_type="refused",
-            medication_id=mid,
-            name=name,
-            intent="Refused",
-            message=f"Patient refused {name}. Transcript: {transcript!r}",
-            priority="high",
-            now=now,
-        )
-        result["action"] = "alerted"
-        result["alert"] = alert
-        result["agent_hint"] = (
-            "Respond gently, do not argue, and say you will let their caregiver know."
-        )
-        return result
-
-    if state == "Delayed":
-        alert = caregiver_notify.create_alert(
-            alert_type="delayed",
-            medication_id=mid,
-            name=name,
-            intent="Delayed",
-            message=f"Patient delayed {name}. Transcript: {transcript!r}",
-            priority="normal",
-            now=now,
-        )
-        result["action"] = "alerted"
-        result["alert"] = alert
-        result["agent_hint"] = (
-            "Acknowledge they will take it later and offer a brief gentle reminder later."
-        )
-        return result
-
-    if state == "Confused":
-        # Layer 3 — immediate caregiver visibility
-        alert = caregiver_notify.create_alert(
-            alert_type="confused",
-            medication_id=mid,
-            name=name,
-            intent="Confused",
-            message=f"Patient confused about {name}. Transcript: {transcript!r}",
-            priority="high",
-            now=now,
-        )
-        result["action"] = "alerted"
-        result["alert"] = alert
-        result["agent_hint"] = (
-            "Speak slowly, reassure them, and say you are letting their caregiver know."
-        )
-        return result
-
-    if state == "Distress":
-        # Layer 3 — highest priority
-        alert = caregiver_notify.create_alert(
-            alert_type="distress",
-            medication_id=mid,
-            name=name,
-            intent="Distress",
-            message=f"Distress signal during {name} check-in. Transcript: {transcript!r}",
-            priority="critical",
-            now=now,
-        )
-        result["action"] = "alerted"
-        result["alert"] = alert
-        result["agent_hint"] = (
-            "Stay very calm, reassure them help is on the way via their caregiver, "
-            "and keep the reply short."
-        )
-        return result
-
-    if state == "NoResponse":
-        # Layer 3-equivalent — not something the patient said, the voice
-        # agent reports this itself (SilenceWatchdog) after repeated
-        # unanswered nudges. Nobody responding at all during a call is at
-        # least as concerning as a distress signal, so it gets the same
-        # "critical" priority: Tier 2/3 auto-call escalation kicks in if
-        # unacknowledged (see caregiver_notify._escalate).
-        alert = caregiver_notify.create_alert(
-            alert_type="no_response",
-            medication_id=mid,
-            name=name,
-            intent="NoResponse",
-            message=f"No response from patient during a call. {transcript}".strip(),
-            priority="critical",
-            now=now,
-        )
-        result["action"] = "alerted"
-        result["alert"] = alert
-        result["agent_hint"] = "Nobody responded — end the call."
-        return result
-
-    result["action"] = "noop"
-    result["agent_hint"] = "Continue the medication check-in gently."
+    kind, priority, hint = _ALERTS[state]
+    result["alert"] = caregiver_notify.create_alert(
+        alert_type=kind,
+        medication_id=mid,
+        name=name,
+        intent=state,
+        message=f"Check-in alert ({kind}). Review in DoseLuma.",
+        priority=priority,
+        now=now,
+        conn=conn,
+    )
+    result["agent_hint"] = hint
     return result
 
 
@@ -361,10 +250,12 @@ def _missed_alert_id(date: str, medication_id: str) -> str:
     return f"missed:{date}:{medication_id}"
 
 
-def sync_missed_alerts(now: datetime | None = None) -> list[dict[str, Any]]:
+def sync_missed_alerts(now: datetime | None = None, *, defer=False) -> list[dict[str, Any]]:
     """Create webhook alerts the first time a dose becomes missed (grace elapsed)."""
     now = now or datetime.now()
     date = _today(now)
+    if not load_reminders()["enabled"]:
+        return []
     notified = _load_missed_notified()
     created: list[dict[str, Any]] = []
     for entry in today_status(now):
@@ -373,33 +264,44 @@ def sync_missed_alerts(now: datetime | None = None) -> list[dict[str, Any]]:
         key = _key(date, entry["id"])
         if key in notified:
             continue
-        alert = caregiver_notify.create_alert(
-            alert_type="missed",
-            medication_id=entry["id"],
-            name=entry["name"],
-            intent=None,
-            message=f"Missed dose: {entry['name']} scheduled at {entry['time']}",
-            priority="high",
-            now=now,
-            alert_id=_missed_alert_id(date, entry["id"]),
-        )
-        _add_missed_notified(date, entry["id"])
+        with db.transaction() as tx:
+            if is_locked(entry["id"], now, tx):
+                continue
+            if not tx.execute(
+                "INSERT OR IGNORE INTO adherence_missed_notified VALUES (?,?)", (date, entry["id"])
+            ).rowcount:
+                continue
+            alert = caregiver_notify.create_alert(
+                alert_type="missed",
+                medication_id=entry["id"],
+                name=entry["name"],
+                message="Missed check-in. Review in DoseLuma.",
+                priority="high",
+                now=now,
+                alert_id=_missed_alert_id(date, entry["id"]),
+                conn=tx,
+            )
+        if not defer:
+            caregiver_notify.deliver(alert)
+            caregiver_notify._schedule_escalation(alert)
         created.append(alert)
     return created
 
 
-def list_alerts(now: datetime | None = None) -> list[dict[str, Any]]:
+def list_alerts(now: datetime | None = None, *, sync=True) -> list[dict[str, Any]]:
     """Merged caregiver alerts for *today*: stored intent/overdose/missed."""
     now = now or datetime.now()
-    sync_missed_alerts(now)
+    if sync:
+        sync_missed_alerts(now)
     date = _today(now)
     dismissed_keys = _load_dismissed()
 
+    times = {m["id"]: m["time"] for m in load_reminders()["medications"]}
     alerts: list[dict[str, Any]] = []
     for alert in caregiver_notify.list_stored_alerts(include_dismissed=False):
         created = str(alert.get("created_at") or "")
         # Keep dashboard focused on today's events
-        if created and not created.startswith(date):
+        if created and not created.startswith(date) and alert.get("priority") != "critical":
             # Also allow stable missed ids that encode the date
             if not str(alert.get("id", "")).startswith(f"missed:{date}:"):
                 continue
@@ -410,22 +312,21 @@ def list_alerts(now: datetime | None = None) -> list[dict[str, Any]]:
         aid = str(alert.get("id") or "")
         if aid.startswith("missed:") and not aid.startswith(f"missed:{date}:"):
             continue
-        alerts.append({
-            "id": alert["id"],
-            "type": alert.get("type", "missed"),
-            "medication_id": mid,
-            "name": alert.get("name", ""),
-            "time": next(
-                (m["time"] for m in today_status(now) if m["id"] == mid),
-                "",
-            ),
-            "status": "missed" if alert.get("type") == "missed" else alert.get("type", "alert"),
-            "intent": alert.get("intent"),
-            "message": alert.get("message", ""),
-            "priority": alert.get("priority", "normal"),
-            "created_at": alert.get("created_at"),
-            "taken_at": None,
-        })
+        alerts.append(
+            {
+                "id": alert["id"],
+                "type": alert.get("type", "missed"),
+                "medication_id": mid,
+                "name": alert.get("name", ""),
+                "time": times.get(mid, ""),
+                "status": "missed" if alert.get("type") == "missed" else alert.get("type", "alert"),
+                "intent": alert.get("intent"),
+                "message": alert.get("message", ""),
+                "priority": alert.get("priority", "normal"),
+                "created_at": alert.get("created_at"),
+                "taken_at": None,
+            }
+        )
 
     alerts.sort(key=lambda a: a.get("created_at") or "", reverse=True)
     return alerts

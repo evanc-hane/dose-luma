@@ -64,9 +64,7 @@ def list_stored_alerts(*, include_dismissed: bool = False) -> list[dict[str, Any
 def dismiss_stored_alert(alert_id: str) -> bool:
     conn = db.get_connection()
     try:
-        cur = conn.execute(
-            "UPDATE caregiver_alerts SET dismissed = 1 WHERE id = ?", (alert_id,)
-        )
+        cur = conn.execute("UPDATE caregiver_alerts SET dismissed = 1 WHERE id = ?", (alert_id,))
         conn.commit()
         return cur.rowcount > 0
     finally:
@@ -81,9 +79,7 @@ def is_acknowledged(alert_id: str) -> bool:
     """
     conn = db.get_connection()
     try:
-        row = conn.execute(
-            "SELECT dismissed FROM caregiver_alerts WHERE id = ?", (alert_id,)
-        ).fetchone()
+        row = conn.execute("SELECT dismissed FROM caregiver_alerts WHERE id = ?", (alert_id,)).fetchone()
         return bool(row["dismissed"]) if row else True
     finally:
         conn.close()
@@ -100,16 +96,15 @@ def create_alert(
     now: datetime | None = None,
     notify: bool = True,
     alert_id: str | None = None,
+    conn=None,
 ) -> dict[str, Any]:
     """Persist a caregiver alert and optionally POST to CAREGIVER_WEBHOOK_URL."""
     now = now or datetime.now()
     new_id = alert_id or str(uuid.uuid4())
 
-    conn = db.get_connection()
-    try:
-        existing = conn.execute(
-            "SELECT * FROM caregiver_alerts WHERE id = ?", (new_id,)
-        ).fetchone()
+    owns_transaction = conn is None
+    with db.transaction(conn) as conn:
+        existing = conn.execute("SELECT * FROM caregiver_alerts WHERE id = ?", (new_id,)).fetchone()
         if existing is not None:
             return _row_to_alert(existing)
 
@@ -132,20 +127,29 @@ def create_alert(
         # Cap: keep only the most recently inserted _MAX_STORED_ALERTS rows.
         conn.execute(
             "DELETE FROM caregiver_alerts WHERE rowid IN ("
-            "  SELECT rowid FROM caregiver_alerts ORDER BY rowid DESC LIMIT -1 OFFSET ?"
+            "  SELECT rowid FROM caregiver_alerts WHERE dismissed = 1 ORDER BY rowid DESC LIMIT -1 OFFSET ?"
             ")",
             (_MAX_STORED_ALERTS,),
         )
-        conn.commit()
         alert["dismissed"] = False
-    finally:
-        conn.close()
 
-    if notify:
-        post_webhook(alert)
-        send_tier1_sms(alert)
+    if notify and owns_transaction:
+        deliver(alert)
         _schedule_escalation(alert)
     return alert
+
+
+def deliver(alert: dict) -> None:
+    for channel in (post_webhook, send_tier1_sms):
+        try:
+            channel(alert)
+        except Exception as exc:
+            logger.warning("alert.delivery_failed kind=%s", type(exc).__name__)
+
+
+async def notify_committed(alert: dict) -> None:
+    _schedule_escalation(alert)
+    await asyncio.to_thread(deliver, alert)
 
 
 def send_tier1_sms(alert: dict[str, Any]) -> dict[str, Any]:
@@ -155,7 +159,9 @@ def send_tier1_sms(alert: dict[str, Any]) -> dict[str, Any]:
     result = twilio_notify.send_sms(to_number, text)
     logger.info(
         "caregiver SMS type=%s delivered=%s configured=%s",
-        alert.get("type"), result.get("delivered"), result.get("configured"),
+        alert.get("type"),
+        result.get("delivered"),
+        result.get("configured"),
     )
     return result
 
@@ -179,19 +185,29 @@ async def _escalate(alert_id: str, message: str) -> None:
     secondary_phone = os.getenv("SECONDARY_CONTACT_PHONE_NUMBER", "").strip()
 
     await asyncio.sleep(_TIER2_DELAY_SECONDS)
-    if is_acknowledged(alert_id):
+    if await asyncio.to_thread(is_acknowledged, alert_id):
         return
-    logger.info("Tier 2 escalation: alert %s unacknowledged after %ds, calling caregiver", alert_id, _TIER2_DELAY_SECONDS)
-    twilio_notify.place_call(
+    logger.info(
+        "Tier 2 escalation: alert %s unacknowledged after %ds, calling caregiver",
+        alert_id,
+        _TIER2_DELAY_SECONDS,
+    )
+    await asyncio.to_thread(
+        twilio_notify.place_call,
         caregiver_phone,
         f"This is an automated alert from ALI. {message} Please open the DoseLuma caregiver app.",
     )
 
     await asyncio.sleep(_TIER3_DELAY_SECONDS - _TIER2_DELAY_SECONDS)
-    if is_acknowledged(alert_id):
+    if await asyncio.to_thread(is_acknowledged, alert_id):
         return
-    logger.info("Tier 3 escalation: alert %s still unacknowledged after %ds, calling secondary contact", alert_id, _TIER3_DELAY_SECONDS)
-    twilio_notify.place_call(
+    logger.info(
+        "Tier 3 escalation: alert %s still unacknowledged after %ds, calling secondary contact",
+        alert_id,
+        _TIER3_DELAY_SECONDS,
+    )
+    await asyncio.to_thread(
+        twilio_notify.place_call,
         secondary_phone,
         f"This is an automated alert from ALI for a secondary contact. {message}",
     )
@@ -216,8 +232,8 @@ def post_webhook(alert: dict[str, Any]) -> dict[str, Any]:
             resp.read()
         meta["delivered"] = True
     except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError) as exc:
-        meta["error"] = str(exc)
-        logger.warning("caregiver webhook failed: %s", exc)
+        meta["error"] = type(exc).__name__
+        logger.warning("caregiver webhook failed: %s", type(exc).__name__)
     meta["latency_ms"] = round((time.perf_counter() - started) * 1000, 1)
     logger.info(
         "caregiver webhook type=%s delivered=%s latency_ms=%s",

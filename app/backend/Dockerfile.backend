@@ -1,6 +1,6 @@
 FROM python:3.11-slim
 
-WORKDIR /app
+WORKDIR /app/backend
 
 # Pin the environment tool so container builds remain reproducible.
 RUN pip install --no-cache-dir uv==0.11.33
@@ -18,4 +18,4 @@ COPY . .
 EXPOSE 8801
 
 # Start FastAPI
-CMD ["uv", "run", "uvicorn", "index:app", "--host", "0.0.0.0", "--port", "8801"]
+CMD ["/app/backend/.venv/bin/uvicorn", "index:app", "--host", "0.0.0.0", "--port", "8801"]

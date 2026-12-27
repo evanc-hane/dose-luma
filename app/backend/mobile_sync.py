@@ -1,27 +1,10 @@
-"""Per-user snapshot backup for the DoseLuma Swift app's background sync.
-
-The app treats whatever POST /api/mobile/sync returns as *authoritative* and
-overwrites its local medication/adherence/time-window data with it on every
-heartbeat (roughly once a second). To never risk destroying a user's local
-data, this always echoes back exactly what was just uploaded — it's an
-authenticated backup + a way for caregiver endpoints to read a patient's
-latest data, not a real merge/reconciliation engine.
-
-Two-way bridge to reminders.py (the schedule the voice agent and proactive
-scheduler actually use — see routes/mobile.py):
-  - App medications with a time window sync INTO reminders.medications
-    (additive only — never removes an existing reminders entry) so anything
-    added through the app actually gets called about.
-  - reminders.medications entries not already represented in the app's own
-    snapshot are merged INTO the response, with deterministic UUIDs, so the
-    demo/scheduled medications the voice agent and scheduler know about are
-    actually visible in the app instead of silently only existing server-side.
-"""
+"""Private snapshots with optional revision checks. Only the scheduled owner bridges to voice."""
 
 from __future__ import annotations
 
 import json
 import uuid
+from datetime import datetime
 from typing import Any
 
 import db
@@ -66,17 +49,13 @@ def _coerce_adherence(rec: dict[str, Any]) -> dict[str, Any]:
     return {**rec, "takenAt": rec.get("takenAt") or ""}
 
 
-def _known_reminder_ids() -> set[str]:
+def _known_reminder_ids(conn) -> set[str]:
     """Every id currently in reminders.medications, plus the synthetic UUID
     it round-trips as in the app (see _reminders_uuid). Computed fresh from
     the database — not from anything the client echoes back — so detecting
     "this is one we synthesized" never depends on the client faithfully
     preserving a marker field through local storage and re-upload."""
-    conn = db.get_connection()
-    try:
-        ids = [row["id"] for row in conn.execute("SELECT id FROM medications")]
-    finally:
-        conn.close()
+    ids = [row["id"] for row in conn.execute("SELECT id FROM medications")]
     known: set[str] = set()
     for rid in ids:
         known.add(rid)
@@ -84,51 +63,90 @@ def _known_reminder_ids() -> set[str]:
     return known
 
 
-def _sync_medications_to_reminders(medications: list[dict[str, Any]], time_windows: list[dict[str, Any]]) -> None:
-    """Additive only: upsert active app medications into reminders.medications
-    so the scheduler/voice agent pick them up. Never deletes an existing
-    reminders row — a medication removed from the app just stops getting
-    updated here, it doesn't vanish from the schedule underneath the agent."""
-    already_known = _known_reminder_ids()
-    windows_by_id = {w["id"]: w for w in time_windows}
-    rows: list[tuple[str, str, str]] = []
-    for med in medications:
-        if not med.get("isActive", True):
+def _sync_medications_to_reminders(user_id, doc, conn, versioned):
+    """Only update rows created by this bridge. Never delete a manual reminder."""
+    known = {i.lower() for i in _known_reminder_ids(conn)}
+    owned = {
+        r["medication_id"].lower(): r
+        for r in conn.execute(
+            "SELECT * FROM mobile_schedule JOIN medications ON id=medication_id WHERE user_id=?", (user_id,)
+        )
+    }
+    windows = {w["id"]: w for w in doc["time_windows"]}
+    changed = False
+    for med in doc["medications"]:
+        mid = med["id"]
+        if not med.get("isActive", True) or med.get("notes") == _SYNTHETIC_MARKER:
             continue
-        med_id = str(med.get("id") or "").strip()
-        if not med_id or med_id in already_known:
-            continue  # already a reminders row, or the synthetic echo of one
-        if med.get("notes") == _SYNTHETIC_MARKER:
-            continue  # belt-and-suspenders — see docstring on the marker
-        window_ids = med.get("timeWindows") or med.get("timeWindowIDs") or []
-        window = next((windows_by_id[w] for w in window_ids if w in windows_by_id), None)
+        ids = med.get("timeWindows") or med.get("timeWindowIDs") or []
+        window = next((windows[i] for i in ids if i in windows), None)
         if window is None:
             continue
-        time_str = f"{int(window['openHour']):02d}:{int(window['openMinute']):02d}"
-        name = str(med.get("name") or "").strip()
-        if not name:
+        hhmm = f"{window['openHour']:02d}:{window['openMinute']:02d}"
+        old = owned.pop(mid.lower(), None)
+        if old:
+            if not versioned or (old["time"], old["name"], old["window_id"]) == (
+                hhmm,
+                med["name"],
+                window["id"],
+            ):
+                continue
+            mid = old["id"]
+            conn.execute("UPDATE medications SET time=?,name=? WHERE id=?", (hhmm, med["name"], mid))
+        elif mid.lower() in known:
             continue
-        rows.append((med_id, name, time_str))
+        else:
+            conn.execute("INSERT INTO medications VALUES (?,?,?)", (mid, med["name"], hhmm))
+        conn.execute("INSERT OR REPLACE INTO mobile_schedule VALUES (?,?,?)", (mid, user_id, window["id"]))
+        changed = True
+    if owned and versioned:
+        conn.executemany("DELETE FROM medications WHERE id=?", [(r["id"],) for r in owned.values()])
+        changed = True
+    if changed:
+        conn.execute("INSERT OR IGNORE INTO reminders_settings (id,enabled) VALUES (1,1)")
+    return changed
 
-    if not rows:
-        return
 
-    conn = db.get_connection()
+def _project_confirmations(doc, tx):
+    """Project today's server-confirmed records onto their exact, app-owned window."""
+    now = datetime.now().astimezone()
+    existing = {
+        (str(r.get("medicationId")), str(r.get("window")))
+        for r in doc["adherence_records"]
+        if _local_day(r.get("scheduledDate")) == now.date()
+    }
+    meds = {m["id"]: m for m in doc["medications"]}
+    records = list(doc["adherence_records"])
+    for row in tx.execute(
+        "SELECT medication_id,window_id,taken_at FROM adherence_taken "
+        "JOIN mobile_schedule USING(medication_id) WHERE date=?",
+        (now.date().isoformat(),),
+    ):
+        mid, window = row["medication_id"], row["window_id"]
+        med = meds.get(mid)
+        if not med or (mid, window) in existing:
+            continue
+        records.append(
+            {
+                "id": _reminders_uuid(f"{mid}/{window}/{now.date()}"),
+                "medicationId": mid,
+                "medicationName": med["name"],
+                "dosage": med.get("dosage", ""),
+                "window": window,
+                "scheduledDate": now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat(),
+                "takenAt": datetime.fromisoformat(row["taken_at"]).astimezone().isoformat(timespec="seconds"),
+                "status": "taken",
+                "source": "server",
+            }
+        )
+    return {**doc, "adherence_records": records}
+
+
+def _local_day(stamp):
     try:
-        conn.executemany(
-            "INSERT INTO medications (id, name, time) VALUES (?, ?, ?) "
-            "ON CONFLICT(id) DO UPDATE SET name = excluded.name, time = excluded.time",
-            rows,
-        )
-        # A device syncing means the app is alive — make sure reminders are
-        # switched on so these newly-linked medications actually fire.
-        conn.execute(
-            "INSERT INTO reminders_settings (id, enabled) VALUES (1, 1) "
-            "ON CONFLICT(id) DO NOTHING"
-        )
-        conn.commit()
-    finally:
-        conn.close()
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone().date()
+    except (ValueError, TypeError, AttributeError, OverflowError, OSError):
+        return None
 
 
 def _closest_window_id(hhmm: str, time_windows: list[dict[str, Any]]) -> str | None:
@@ -148,98 +166,88 @@ def _closest_window_id(hhmm: str, time_windows: list[dict[str, Any]]) -> str | N
     )["id"]
 
 
-def _merge_reminders_into_snapshot(doc: dict[str, Any]) -> dict[str, Any]:
+def _merge_reminders_into_snapshot(doc: dict[str, Any], conn) -> dict[str, Any]:
     """Adds any reminders.medications entries the app doesn't already know
     about into the snapshot being returned, so they're visible in the UI —
     see module docstring."""
-    conn = db.get_connection()
-    try:
-        reminder_meds = conn.execute("SELECT id, name, time FROM medications").fetchall()
-    finally:
-        conn.close()
+    reminder_meds = conn.execute("SELECT id, name, time FROM medications").fetchall()
     if not reminder_meds:
         return doc
 
-    known_ids = {m["id"] for m in doc["medications"]}
+    known_ids = {m["id"].lower() for m in doc["medications"]}
     time_windows = doc["time_windows"] or []
     added = list(doc["medications"])
     for row in reminder_meds:
         synthetic_id = _reminders_uuid(row["id"])
-        if synthetic_id in known_ids:
+        if synthetic_id in known_ids or row["id"].lower() in known_ids:
             continue
         window_id = _closest_window_id(row["time"], time_windows)
-        added.append(_coerce_medication({
-            "id": synthetic_id,
-            "name": row["name"],
-            "dosage": "",
-            "instructions": "",
-            "timeWindows": [window_id] if window_id else [],
-            "din": "",
-            "ndc": "",
-            "notes": _SYNTHETIC_MARKER,
-            "isActive": True,
-        }))
+        added.append(
+            _coerce_medication(
+                {
+                    "id": synthetic_id,
+                    "name": row["name"],
+                    "dosage": "",
+                    "instructions": "",
+                    "timeWindows": [window_id] if window_id else [],
+                    "din": "",
+                    "ndc": "",
+                    "notes": _SYNTHETIC_MARKER,
+                    "isActive": True,
+                }
+            )
+        )
     return {**doc, "medications": added}
 
 
-def _dedupe_medications(medications: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Collapses duplicate medications by (name, dosage, time windows) —
-    a one-time cleanup valve for the "authoritative echo" design: since the
-    server always echoes back exactly what was uploaded (see module
-    docstring), any duplication that reaches the client's local storage
-    would otherwise perpetuate itself forever, each sync round-tripping the
-    same duplicates back out. Keeps the first occurrence of each identity."""
-    seen: set[tuple[str, str, tuple[str, ...]]] = set()
-    deduped: list[dict[str, Any]] = []
-    for med in medications:
-        key = (
-            str(med.get("name", "")).strip().lower(),
-            str(med.get("dosage", "")).strip().lower(),
-            tuple(sorted(med.get("timeWindows") or med.get("timeWindowIDs") or [])),
-        )
-        if key in seen:
-            continue
-        seen.add(key)
-        deduped.append(med)
-    return deduped
+class StaleSnapshot(Exception):
+    pass
 
 
-def save_snapshot(user_id: str, snapshot: dict[str, Any]) -> dict[str, Any]:
-    """Persist the uploaded snapshot; return it in the shape the client
-    expects back as the 'authoritative' response (see module docstring)."""
-    medications = _dedupe_medications([_coerce_medication(m) for m in snapshot.get("medications", [])])
-    adherence_records = [_coerce_adherence(r) for r in snapshot.get("adherence_records", [])]
-    time_windows = snapshot.get("time_windows", [])
-    vitals = snapshot.get("vitals", [])
+def _version(conn, user_id):
+    row = conn.execute("SELECT revision FROM snapshot_versions WHERE user_id=?", (user_id,)).fetchone()
+    return row[0] if row else 0
 
+
+def _owns_schedule(conn, user_id):
+    return bool(conn.execute("SELECT 1 FROM schedule_owner WHERE user_id=?", (user_id,)).fetchone())
+
+
+def save_snapshot(user_id: str, snapshot: dict, revision: int | None = None) -> dict:
     doc = {
-        "medications": medications,
-        "adherence_records": adherence_records,
-        "time_windows": time_windows,
-        "vitals": vitals,
+        "medications": [_coerce_medication(m) for m in snapshot.get("medications", [])],
+        "adherence_records": [_coerce_adherence(r) for r in snapshot.get("adherence_records", [])],
+        "time_windows": snapshot.get("time_windows", []),
+        "vitals": snapshot.get("vitals", []),
     }
-    conn = db.get_connection()
-    try:
-        conn.execute(
-            "INSERT INTO mobile_snapshots (user_id, snapshot_json) VALUES (?, ?) "
-            "ON CONFLICT(user_id) DO UPDATE SET snapshot_json = excluded.snapshot_json",
-            (user_id, json.dumps(doc)),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-    _sync_medications_to_reminders(medications, time_windows)
-    return _merge_reminders_into_snapshot(doc)
-
-
-def get_snapshot(user_id: str) -> dict[str, Any]:
-    conn = db.get_connection()
-    try:
-        row = conn.execute(
-            "SELECT snapshot_json FROM mobile_snapshots WHERE user_id = ?", (user_id,)
+    encoded = json.dumps(doc, sort_keys=True)
+    with db.transaction() as tx:
+        current = _version(tx, user_id)
+        existing = tx.execute(
+            "SELECT snapshot_json FROM mobile_snapshots WHERE user_id=?", (user_id,)
         ).fetchone()
-        doc = json.loads(row["snapshot_json"]) if row else dict(_EMPTY_SNAPSHOT)
-    finally:
-        conn.close()
-    return _merge_reminders_into_snapshot(doc)
+        if not existing or existing[0] != encoded:
+            if revision is not None and revision != current:
+                raise StaleSnapshot
+            current += 1
+            tx.execute("INSERT OR REPLACE INTO mobile_snapshots VALUES (?,?)", (user_id, encoded))
+            tx.execute("INSERT OR REPLACE INTO snapshot_versions VALUES (?,?)", (user_id, current))
+        changed = False
+        if _owns_schedule(tx, user_id):
+            changed = _sync_medications_to_reminders(user_id, doc, tx, revision is not None)
+            doc = _project_confirmations(_merge_reminders_into_snapshot(doc, tx), tx)
+        return {**doc, "revision": current, "schedule_changed": changed}
+
+
+def get_snapshot(user_id: str) -> dict:
+    from contextlib import closing
+
+    with closing(db.get_connection()) as conn:
+        conn.execute("BEGIN")
+        row = conn.execute(
+            "SELECT snapshot_json FROM mobile_snapshots WHERE user_id=?", (user_id,)
+        ).fetchone()
+        doc = json.loads(row[0]) if row else dict(_EMPTY_SNAPSHOT)
+        if _owns_schedule(conn, user_id):
+            doc = _project_confirmations(_merge_reminders_into_snapshot(doc, conn), conn)
+        return {**doc, "revision": _version(conn, user_id)}

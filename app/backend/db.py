@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 _DEFAULT_DB_PATH = Path(__file__).resolve().parent / "doseluma.db"
@@ -144,7 +145,7 @@ def get_connection() -> sqlite3.Connection:
     patch each module's old `_STORE_PATH`.
     """
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=5.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
@@ -154,10 +155,26 @@ def init_db() -> None:
     """Create every table if it doesn't exist yet. Idempotent."""
     conn = get_connection()
     try:
-        conn.executescript(_SCHEMA)
+        conn.execute("PRAGMA journal_mode = WAL")
+        migration = Path(__file__).with_name("migrations") / "001_integrity.sql"
+        conn.executescript("BEGIN IMMEDIATE;\n" + _SCHEMA + migration.read_text(encoding="utf8"))
+        # A unique historical patient can own the legacy singleton schedule.
+        # Ambiguous databases stay unassigned until explicitly bound.
+        conn.execute(
+            "INSERT OR IGNORE INTO schedule_owner "
+            "SELECT 1, min(id) FROM users WHERE role IN ('patient','both') HAVING count(*)=1"
+        )
         conn.commit()
     finally:
         conn.close()
 
 
-init_db()
+@contextmanager
+def transaction(conn=None):
+    """Join an existing transaction or serialize a new read/modify/write operation."""
+    if conn is not None:
+        yield conn
+        return
+    with closing(get_connection()) as owned, owned:
+        owned.execute("BEGIN IMMEDIATE")
+        yield owned

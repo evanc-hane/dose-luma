@@ -1,13 +1,8 @@
-"""Name-based user accounts — no passwords.
-
-Matches the DoseLuma app's "Walled Garden" philosophy: security lives at the
-network boundary, not inside it. Registering with a name that already
-exists (case-insensitive) signs back into that same account instead of
-creating a duplicate.
-"""
+"""Profile creation and authenticated re-entry. Names alone never recover sessions."""
 
 from __future__ import annotations
 
+import hashlib
 import secrets
 import uuid
 from datetime import datetime, timezone
@@ -29,38 +24,39 @@ def _row_to_user(row: Any) -> dict[str, Any]:
     }
 
 
-def register_or_login(*, username: str, display_name: str, phone: str, role: str) -> dict[str, Any]:
-    """Find-or-create a user by name and issue a fresh session token."""
+def register_or_login(
+    *, username: str, display_name: str, phone: str, role: str, password: str = "", proof: str = ""
+) -> dict[str, Any]:
+    """Create a session or recover an existing profile with proof."""
     username = username.strip()
     if not username:
         raise ValueError("Name is required")
 
+    if password and len(password) < 10:
+        raise ValueError("Use at least ten characters")
     token = secrets.token_hex(32)
     conn = db.get_connection()
     try:
+        conn.execute("BEGIN IMMEDIATE")
         existing = conn.execute(
             "SELECT * FROM users WHERE username = ? COLLATE NOCASE", (username,)
         ).fetchone()
 
         if existing is not None:
-            new_display_name = display_name.strip() or existing["display_name"]
-            new_phone = phone.strip() or existing["phone"] or ""
-            new_role = role or existing["role"] or "patient"
-            conn.execute(
-                "UPDATE users SET display_name = ?, phone = ?, role = ?, token = ? WHERE id = ?",
-                (new_display_name, new_phone, new_role, token, existing["id"]),
-            )
+            check = conn.execute(
+                "SELECT salt, verifier FROM profile_credentials WHERE user_id=?", (existing["id"],)
+            ).fetchone()
+            authorized = bool(proof) and secrets.compare_digest(existing["token"].encode(), proof.encode())
+            if not authorized and not (
+                check
+                and password
+                and secrets.compare_digest(check["verifier"], _derive(password, check["salt"]))
+            ):
+                raise PermissionError("Existing profile requires proof")
+            if authorized and password:
+                _set_password(conn, existing["id"], password)
             conn.commit()
-            return {
-                "id": existing["id"],
-                "username": existing["username"],
-                "display_name": new_display_name,
-                "phone": new_phone,
-                "role": new_role,
-                "token": token,
-                "created_at": existing["created_at"],
-                "push_token": existing["push_token"],
-            }
+            return _row_to_user(existing)
 
         user = {
             "id": uuid.uuid4().hex,
@@ -77,6 +73,15 @@ def register_or_login(*, username: str, display_name: str, phone: str, role: str
             "VALUES (:id, :username, :display_name, :phone, :role, :token, :created_at, :push_token)",
             user,
         )
+        if password:
+            _set_password(conn, user["id"], password)
+        if (
+            role in ("patient", "both")
+            and not conn.execute(
+                "SELECT 1 FROM users WHERE role IN ('patient','both') AND id<>?", (user["id"],)
+            ).fetchone()
+        ):
+            conn.execute("INSERT OR IGNORE INTO schedule_owner VALUES (1,?)", (user["id"],))
         conn.commit()
         return user
     finally:
@@ -131,3 +136,14 @@ def update_push_token(user_id: str, push_token: str) -> None:
         conn.commit()
     finally:
         conn.close()
+
+
+def _derive(password, salt):
+    return hashlib.scrypt(password.encode(), salt=salt, n=16384, r=8, p=1)
+
+
+def _set_password(conn, user_id, password):
+    salt = secrets.token_bytes(16)
+    conn.execute(
+        "INSERT OR REPLACE INTO profile_credentials VALUES (?,?,?)", (user_id, salt, _derive(password, salt))
+    )

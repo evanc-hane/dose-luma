@@ -1,50 +1,44 @@
-"""Real-time state push (WebSocket) — alternative to polling
-/api/adherence + /api/alerts.
+"""Authenticated state stream. Reconnects always begin with a fresh snapshot."""
 
-Connect once, get a snapshot, then get pushed a fresh one every time
-adherence/alert state changes on the backend (dose marked taken, intent
-classified, alert dismissed — from *any* connected client). iOS phone and
-mac both use this instead of polling.
-"""
+import asyncio
 
-from __future__ import annotations
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-
+import access
+import adherence
 from state_bus import state_bus
 
 router = APIRouter(tags=["state"])
 
 
-async def broadcast_adherence_state() -> None:
-    """Push the current adherence + alerts snapshot to every connected client.
-
-    Called by routes/adherence.py after every mutation.
-    """
-    import adherence
-
-    await state_bus.broadcast({
-        "type": "adherence_update",
+def _snapshot(kind="snapshot"):
+    return {
+        "type": kind,
         "medications": adherence.today_status(),
-        "alerts": adherence.list_alerts(),
-    })
+        "alerts": adherence.list_alerts(sync=False),
+    }
+
+
+async def broadcast_adherence_state():
+    await state_bus.broadcast(lambda: _snapshot("adherence_update"))
 
 
 @router.websocket("/ws/state")
 async def ws_state(websocket: WebSocket):
-    import adherence
-
-    await state_bus.connect(websocket)
     try:
-        await websocket.send_json({
-            "type": "snapshot",
-            "medications": adherence.today_status(),
-            "alerts": adherence.list_alerts(),
-        })
+        token = websocket.headers.get("x-user-token")
+        user = await asyncio.to_thread(access.household, token)
+
+        def authorized_snapshot():
+            access.household(token)
+            return _snapshot()
+
+        await state_bus.connect(websocket, user["id"], authorized_snapshot)
         while True:
-            # Clients don't need to send anything; this just detects disconnects.
             await websocket.receive_text()
-    except WebSocketDisconnect:
+    except HTTPException:
+        await websocket.close(code=1008)
+    except (WebSocketDisconnect, asyncio.TimeoutError):
         pass
     finally:
         state_bus.disconnect(websocket)

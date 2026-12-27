@@ -11,6 +11,7 @@ only being reachable via a user tapping
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime
 from typing import Any, Awaitable, Callable
@@ -18,6 +19,7 @@ from typing import Any, Awaitable, Callable
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
+import adherence
 import db
 from reminders import load_reminders
 from state_bus import state_bus
@@ -147,7 +149,14 @@ class MedicationScheduler:
             self._scheduler.start()
         _set_current(self)
 
+    @property
+    def running(self):
+        return self._scheduler.running
+
     def shutdown(self) -> None:
+        global _current
+        if _current is self:
+            _current = None
         if self._scheduler.running:
             self._scheduler.shutdown(wait=False)
 
@@ -155,8 +164,8 @@ class MedicationScheduler:
         """Recompute jobs from the current reminders doc — call after any edit
         to the medication schedule (e.g. after PUT /api/reminders) so the
         schedule always matches what the patient sees in the app."""
-        self._scheduler.remove_all_jobs()
         doc = load_reminders()
+        self._scheduler.remove_all_jobs()
         if not doc.get("enabled", True):
             logger.info("Reminders disabled — no medication-time jobs scheduled")
             return
@@ -182,13 +191,18 @@ class MedicationScheduler:
         # backend, so os.environ writes here would never actually reach it.
         # dispatch_agent()'s default greeting_context is already
         # "reminder_call", matching this call site.
-        dispatched = await self._dispatch(self._room_name)
-        event = record_event(
-            medication_id, medication_name, scheduled_time, scheduled_at, now, dispatched
+        if await asyncio.to_thread(adherence.is_locked, medication_id, now):
+            return
+        try:
+            dispatched = await asyncio.wait_for(self._dispatch(self._room_name), timeout=8)
+        except Exception as exc:
+            logger.warning("dispatch_unavailable kind=%s", type(exc).__name__)
+            dispatched = False
+        event = await asyncio.to_thread(
+            record_event, medication_id, medication_name, scheduled_time, scheduled_at, now, dispatched
         )
         logger.info(
-            "scheduler.initiated med=%s drift_s=%.1f within_target=%s agent_dispatched=%s",
-            medication_name,
+            "scheduler.initiated drift_s=%.1f within_target=%s agent_dispatched=%s",
             event["drift_seconds"],
             event["within_target"],
             dispatched,
@@ -200,11 +214,13 @@ class MedicationScheduler:
         # patient's device also joins. Pushed over the existing /ws/state
         # channel (see state_bus.py) rather than a real inbound webhook,
         # since a phone can't receive one.
-        await state_bus.broadcast({
-            "type": "checkin_ready",
-            "room": self._room_name,
-            "medication_id": medication_id,
-            "medication_name": medication_name,
-            "scheduled_time": scheduled_time,
-            "agent_dispatched": dispatched,
-        })
+        await state_bus.broadcast(
+            {
+                "type": "checkin_ready",
+                "room": self._room_name,
+                "medication_id": medication_id,
+                "medication_name": medication_name,
+                "scheduled_time": scheduled_time,
+                "agent_dispatched": dispatched,
+            }
+        )

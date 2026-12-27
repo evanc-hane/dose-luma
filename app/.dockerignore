@@ -1,0 +1,14 @@
+**
+!backend/
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/config.py
+!backend/safety.py
+!agent/
+!agent/voice_agent.py
+!agent/Dockerfile
+backend/.venv/
+**/__pycache__/
+**/.env*
+**/*.db*
+**/*.sqlite

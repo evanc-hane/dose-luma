@@ -1,19 +1,21 @@
-"""Name-based auth — no passwords. See users.py."""
+"""Profile registration and session recovery."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from typing import Literal
+
+from fastapi import APIRouter, Header, HTTPException
+from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
 class RegisterRequest(BaseModel):
-    username: str
-    display_name: str
-    phone: str = ""
-    password: str = ""  # accepted but ignored — no passwords
-    role: str = "patient"
+    username: str = Field(min_length=1, max_length=100)
+    display_name: str = Field(max_length=100)
+    phone: str = Field(default="", max_length=40)
+    password: str = Field(default="", max_length=256)
+    role: Literal["patient", "both", "caregiver"] = "patient"
 
 
 class RefreshRequest(BaseModel):
@@ -30,8 +32,7 @@ class AuthResponse(BaseModel):
 
 
 @router.post("/register", response_model=AuthResponse)
-async def register(body: RegisterRequest):
-    """Find-or-create a user by name. No password is checked or stored."""
+def register(body: RegisterRequest, x_user_token: str | None = Header(default=None)):
     import users as users_mod
 
     try:
@@ -40,7 +41,11 @@ async def register(body: RegisterRequest):
             display_name=body.display_name,
             phone=body.phone,
             role=body.role,
+            password=body.password,
+            proof=x_user_token or "",
         )
+    except PermissionError as exc:
+        raise HTTPException(403, "Profile name or password unavailable") from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -54,7 +59,7 @@ async def register(body: RegisterRequest):
 
 
 @router.post("/refresh", response_model=AuthResponse)
-async def refresh(body: RefreshRequest):
+def refresh(body: RefreshRequest):
     """Look up the session by its current token. Tokens don't expire today,
     so this just re-confirms the session rather than rotating anything."""
     import users as users_mod

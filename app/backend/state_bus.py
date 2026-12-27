@@ -1,44 +1,50 @@
-"""In-process pub/sub for pushing backend state changes to connected clients.
+"""Single-process household broadcast with bounded sends and revocation."""
 
-Frontends (iOS, web) open a WebSocket at /ws/state instead of polling
-/api/adherence + /api/alerts. Route handlers that mutate adherence/alert/
-session state call `state_bus.broadcast(...)` after the mutation so every
-connected client gets the update immediately.
-"""
-
-from __future__ import annotations
-
-import logging
+import asyncio
 
 from fastapi import WebSocket
 
-logger = logging.getLogger(__name__)
-
 
 class StateBus:
-    def __init__(self) -> None:
-        self._connections: set[WebSocket] = set()
+    def __init__(self):
+        self._connections: dict[WebSocket, str] = {}
+        self._lock = asyncio.Lock()
 
-    async def connect(self, websocket: WebSocket) -> None:
+    async def connect(self, websocket, user_id="", snapshot=None):
         await websocket.accept()
-        self._connections.add(websocket)
-        logger.info(f"[StateBus] client connected ({len(self._connections)} total)")
+        async with self._lock:
+            if snapshot:
+                await asyncio.wait_for(websocket.send_json(await asyncio.to_thread(snapshot)), 2)
+            self._connections[websocket] = user_id
 
-    def disconnect(self, websocket: WebSocket) -> None:
-        self._connections.discard(websocket)
-        logger.info(f"[StateBus] client disconnected ({len(self._connections)} total)")
+    def disconnect(self, websocket):
+        self._connections.pop(websocket, None)
 
-    async def broadcast(self, message: dict) -> None:
-        """Send `message` as JSON to every connected client, dropping dead ones."""
-        dead: list[WebSocket] = []
-        for connection in self._connections:
+    async def revoke(self, user_id):
+        async with self._lock:
+            for socket, identity in tuple(self._connections.items()):
+                if identity == user_id:
+                    self.disconnect(socket)
+                    try:
+                        await asyncio.wait_for(socket.close(code=1008), 1)
+                    except (RuntimeError, OSError, asyncio.TimeoutError):
+                        pass
+
+    async def _send(self, socket, message):
+        try:
+            await asyncio.wait_for(socket.send_json(message), timeout=1)
+        except Exception:
+            self.disconnect(socket)
             try:
-                await connection.send_json(message)
+                await asyncio.wait_for(socket.close(code=1013), timeout=0.25)
             except Exception:
-                dead.append(connection)
-        for connection in dead:
-            self.disconnect(connection)
+                pass
+
+    async def broadcast(self, message):
+        async with self._lock:
+            if self._connections and callable(message):
+                message = await asyncio.to_thread(message)
+            await asyncio.gather(*(self._send(ws, message) for ws in tuple(self._connections)))
 
 
-# Singleton — imported by index.py route handlers and the /ws/state endpoint.
 state_bus = StateBus()

@@ -10,7 +10,7 @@ rate per scenario:
   (c) distress-keyword detection
   (d) a missed dose with no response
 
-Usage (from app/backend): uv run --no-project python -m benchmark.failsafe
+Usage (from app/backend): uv run --locked python -m benchmark.failsafe
 """
 
 from __future__ import annotations
@@ -29,7 +29,6 @@ sys.path = [p for p in sys.path if Path(p).resolve() != _SCRIPT_DIR]
 sys.path.insert(0, str(_BACKEND))
 
 import adherence
-import caregiver_notify
 import db
 import intent
 import reminders
@@ -180,12 +179,15 @@ def main() -> None:
         env_patch.stop()
         db.DB_PATH = original_db_path
 
+    RESULTS_PATH.parent.mkdir(exist_ok=True, parents=True)
     RESULTS_PATH.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
     print("\n=== Summary: correct-behaviour rate per scenario ===")
     for name, r in report.items():
         print(f"{name:35s} {r['correct_behaviour_rate']:.0%}  ({r['passed']}/{r['n']})")
     print(f"\nFull report written to {RESULTS_PATH}")
+    if any(r["passed"] != r["n"] for r in report.values()):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

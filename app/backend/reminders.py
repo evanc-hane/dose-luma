@@ -37,6 +37,8 @@ def _validate_medications(medications: list[Any]) -> list[dict[str, str]]:
         if not _TIME_RE.match(time):
             raise ValueError(f"Invalid medication time {time!r}; use HH:MM (24h)")
         med_id = str(entry.get("id") or "").strip() or uuid.uuid4().hex[:8]
+        if any(m["id"] == med_id for m in cleaned):
+            raise ValueError("Duplicate medication id")
         cleaned.append({"id": med_id, "name": name, "time": time})
     cleaned.sort(key=lambda m: (m["time"], m["name"]))
     return cleaned
@@ -58,27 +60,27 @@ def normalize_reminders(payload: dict[str, Any] | None) -> dict[str, Any]:
     return {"enabled": enabled, "medications": medications}
 
 
-def load_reminders() -> dict[str, Any]:
-    conn = db.get_connection()
-    try:
-        settings_row = conn.execute(
-            "SELECT enabled FROM reminders_settings WHERE id = 1"
-        ).fetchone()
-        if settings_row is None:
-            # Never saved — same as the old "no reminders.json on disk" default.
-            return normalize_reminders(None)
-        medications = [
-            {"id": row["id"], "name": row["name"], "time": row["time"]}
-            for row in conn.execute(
-                "SELECT id, name, time FROM medications ORDER BY time, name"
-            )
-        ]
-        return normalize_reminders({
+def load_reminders(conn=None) -> dict[str, Any]:
+    if conn is None:
+        from contextlib import closing
+
+        with closing(db.get_connection()) as reader:
+            reader.execute("BEGIN")
+            return load_reminders(reader)
+    settings_row = conn.execute("SELECT enabled FROM reminders_settings WHERE id = 1").fetchone()
+    if settings_row is None:
+        # Never saved — same as the old "no reminders.json on disk" default.
+        return normalize_reminders(None)
+    medications = [
+        {"id": row["id"], "name": row["name"], "time": row["time"]}
+        for row in conn.execute("SELECT id, name, time FROM medications ORDER BY time, name")
+    ]
+    return normalize_reminders(
+        {
             "enabled": bool(settings_row["enabled"]),
             "medications": medications,
-        })
-    finally:
-        conn.close()
+        }
+    )
 
 
 def save_reminders(payload: dict[str, Any]) -> dict[str, Any]:

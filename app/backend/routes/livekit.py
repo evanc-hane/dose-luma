@@ -23,7 +23,7 @@ import logging
 import time
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 
 import config
 from livekit_integration import voice_sessions
@@ -42,8 +42,15 @@ class LiveKitConnectRequest(BaseModel):
 
     # Optional: defaults to config.json → agent.room when omitted/blank.
     room_name: str = ""
-    user_identity: str
-    user_name: str = "User"
+    user_identity: str = Field(min_length=1, max_length=128)
+    user_name: str = Field(default="User", max_length=100)
+
+    @model_validator(mode="after")
+    def bind_room(self):
+        if self.room_name.strip() and self.room_name.strip() != config.default_room():
+            raise ValueError("Unknown room")
+        self.room_name = config.default_room()
+        return self
 
 
 class LiveKitConnectResponse(BaseModel):
@@ -64,7 +71,6 @@ _SESSION_TTL_SECONDS = 300  # 5 minutes
 async def connect(request: LiveKitConnectRequest, http_request: Request):
     """Start a voice session (same path for web and mobile)."""
     room_name = resolve_room_name(request.room_name, config.default_room())
-    logger.info(f"[Connect] Request from device: {request.user_identity} for room: {room_name}")
 
     now = time.time()
     existing = voice_sessions.get_session(request.user_identity)
@@ -74,12 +80,6 @@ async def connect(request: LiveKitConnectRequest, http_request: Request):
         and (now - existing["dispatched_at"]) < _SESSION_TTL_SECONDS
     )
 
-    if reuse_existing:
-        logger.info(f"[Connect] Reusing session for {request.user_identity} — no new agent dispatch")
-    else:
-        logger.info(f"[Connect] New session for {request.user_identity}")
-
-    logger.info(f"[Connect] Generating JWT for identity={request.user_identity}")
     connection_details = livekit_service.get_connection_details(
         room_name=room_name,
         user_identity=request.user_identity,
@@ -87,7 +87,6 @@ async def connect(request: LiveKitConnectRequest, http_request: Request):
     )
 
     if not connection_details:
-        logger.error(f"[Connect] Failed to generate token for {request.user_identity}")
         raise HTTPException(status_code=500, detail="Failed to generate LiveKit connection token")
 
     # Physical devices call the API via LAN IP — advertise LiveKit on that host.
@@ -96,7 +95,6 @@ async def connect(request: LiveKitConnectRequest, http_request: Request):
         http_request.headers.get("host"),
     )
     connection_details["url"] = advertised
-    logger.info(f"[Connect] Token generated, advertising URL: {advertised}")
 
     agent_dispatched = False
     if not reuse_existing:
@@ -104,9 +102,7 @@ async def connect(request: LiveKitConnectRequest, http_request: Request):
         # The patient pressed "Talk to ALI" themselves — a warm, welcoming
         # greeting ("how can I help you today?"), not the scheduled
         # reminder-call script ("checking in about your medication").
-        agent_dispatched = await livekit_service.dispatch_agent(
-            room_name, greeting_context="user_initiated"
-        )
+        agent_dispatched = await livekit_service.dispatch_agent(room_name, greeting_context="user_initiated")
         if agent_dispatched:
             logger.info("[Connect] Agent dispatched successfully")
         else:
@@ -115,12 +111,14 @@ async def connect(request: LiveKitConnectRequest, http_request: Request):
 
         voice_sessions.record_session(request.user_identity, room_name, connection_details["url"])
 
-        await state_bus.broadcast({
-            "type": "session_update",
-            "user_identity": request.user_identity,
-            "room": room_name,
-            "connected": True,
-        })
+        await state_bus.broadcast(
+            {
+                "type": "session_update",
+                "user_identity": request.user_identity,
+                "room": room_name,
+                "connected": True,
+            }
+        )
 
     return LiveKitConnectResponse(
         **connection_details,
@@ -133,12 +131,13 @@ async def disconnect(request: LiveKitConnectRequest):
     """Explicit disconnect: clears the device's cached session."""
     if voice_sessions.get_session(request.user_identity) is not None:
         voice_sessions.clear_session(request.user_identity)
-        logger.info(f"[Disconnect] Cleared session for {request.user_identity}")
-        await state_bus.broadcast({
-            "type": "session_update",
-            "user_identity": request.user_identity,
-            "connected": False,
-        })
+        await state_bus.broadcast(
+            {
+                "type": "session_update",
+                "user_identity": request.user_identity,
+                "connected": False,
+            }
+        )
     return {"status": "disconnected", "user_identity": request.user_identity}
 
 

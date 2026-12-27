@@ -1,0 +1,11 @@
+**
+!*.py
+!pyproject.toml
+!uv.lock
+!routes/
+!routes/*.py
+!livekit_integration/
+!livekit_integration/*.py
+!migrations/
+!migrations/*.sql
+**/__pycache__/
