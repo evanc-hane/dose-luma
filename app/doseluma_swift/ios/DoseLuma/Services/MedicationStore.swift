@@ -6,41 +6,56 @@ import UserNotifications
 
 @MainActor
 final class MedicationStore: ObservableObject {
-
-    @Published var medications: [Medication] = [] {
-        didSet {
-            print("💊 Medications array changed. Old count: \(oldValue.count), New count: \(medications.count)")
-            if medications.count > oldValue.count {
-                print("⚠️ MEDICATIONS INCREASED - possible unexpected reload!")
-            }
-        }
-    }
+    @Published var medications: [Medication] = []
     @Published var adherenceRecords: [AdherenceRecord] = []
     @Published var timeWindows: [TimeWindow] = []
 
-    private let medsKey      = "doseluma.medications"
-    private let adherenceKey = "doseluma.adherence"
-    private let windowsKey   = "doseluma.timeWindows"
+    private(set) var profileID: String?
+    private(set) var editGeneration = 0
+    private var namespace: String { "doseluma.\(profileID ?? "signed-out")." }
+    private var medsKey: String { namespace + "medications" }
+    private var adherenceKey: String { namespace + "adherence" }
+    private var windowsKey: String { namespace + "timeWindows" }
 
     init() {
-        load()
+        // Only migrate unscoped local data when the original cached session is present.
+        let defaults = UserDefaults.standard
+        if !defaults.bool(forKey: "doseluma.scopedStorage"), let id = UserSession.shared.currentUser?.id {
+            for suffix in ["medications", "adherence", "timeWindows", "deleted_medication_ids"] {
+                let key = "doseluma.\(id).\(suffix)"
+                if defaults.object(forKey: key) == nil, let old = defaults.data(forKey: "doseluma." + suffix) {
+                    defaults.set(old, forKey: key)
+                }
+            }
+        }
+        defaults.set(true, forKey: "doseluma.scopedStorage")
+        selectProfile(UserSession.shared.currentUser?.id)
         NotificationManager.shared.requestPermission()
+    }
+
+    func selectProfile(_ id: String?) {
+        profileID = id
+        editGeneration += 1
+        medications = []
+        adherenceRecords = []
+        timeWindows = TimeWindow.defaultWindows
+        if id != nil { load() }
+        NotificationManager.shared.schedule(medications: medications, timeWindows: timeWindows)
     }
 
     // MARK: Persistence
 
     func save() {
+        editGeneration += 1
         if let d = try? JSONEncoder().encode(medications)      { UserDefaults.standard.set(d, forKey: medsKey) }
         if let d = try? JSONEncoder().encode(adherenceRecords) { UserDefaults.standard.set(d, forKey: adherenceKey) }
         if let d = try? JSONEncoder().encode(timeWindows)      { UserDefaults.standard.set(d, forKey: windowsKey) }
     }
 
     private func load() {
-        print("📥 Loading medications from UserDefaults")
         if let d = UserDefaults.standard.data(forKey: medsKey),
            let v = try? JSONDecoder().decode([Medication].self, from: d) { 
             medications = v 
-            print("✅ Loaded \(v.count) medications")
         }
         if let d = UserDefaults.standard.data(forKey: adherenceKey),
            let v = try? JSONDecoder().decode([AdherenceRecord].self, from: d) { adherenceRecords = v }
@@ -54,7 +69,6 @@ final class MedicationStore: ObservableObject {
     }
 
     func applyAuthoritativeSnapshot(medications: [Medication], adherenceRecords: [AdherenceRecord], timeWindows: [TimeWindow]) {
-        print("🔄 Applying authoritative snapshot with \(medications.count) medications")
         self.medications = medications
         self.adherenceRecords = adherenceRecords
         self.timeWindows = timeWindows.isEmpty ? TimeWindow.defaultWindows : timeWindows
@@ -119,16 +133,13 @@ final class MedicationStore: ObservableObject {
     }
 
     func delete(_ med: Medication) {
-        print("🗑️ Deleting medication: \(med.name) (ID: \(med.id))")
-        print("📊 Medications count before delete: \(medications.count)")
-        
         // Mark as deleted in SyncService BEFORE removing from array
         SyncService.shared.markMedicationDeleted(med.id)
         
         medications.removeAll { $0.id == med.id }
-        print("📊 Medications count after delete: \(medications.count)")
+
         save()
-        print("💾 Save completed")
+
         NotificationManager.shared.schedule(medications: medications, timeWindows: sortedTimeWindows)
         WatchSessionManager.shared.pushSchedule()
         SyncService.shared.syncMedications(medications)
@@ -157,6 +168,7 @@ final class MedicationStore: ObservableObject {
     // MARK: Adherence Logging
 
     func logTaken(_ med: Medication, window: TimeWindow, source: AdherenceSource = .phone) {
+        guard status(for: med, window: window) != .taken else { return }
         removeRecord(for: med, window: window)
         let r = AdherenceRecord(
             medicationId:   med.id,
@@ -170,9 +182,11 @@ final class MedicationStore: ObservableObject {
         adherenceRecords.append(r)
         save()
         SyncService.shared.pushAdherence(r, source: source)
+        WatchSessionManager.shared.pushSchedule()
     }
 
     func logSkipped(_ med: Medication, window: TimeWindow, source: AdherenceSource = .phone) {
+        guard status(for: med, window: window) != .taken else { return }
         removeRecord(for: med, window: window)
         let r = AdherenceRecord(
             medicationId:   med.id,
@@ -186,6 +200,7 @@ final class MedicationStore: ObservableObject {
         adherenceRecords.append(r)
         save()
         SyncService.shared.pushAdherence(r, source: source)
+        WatchSessionManager.shared.pushSchedule()
     }
 
     private func removeRecord(for med: Medication, window: TimeWindow) {
@@ -259,7 +274,7 @@ final class NotificationManager: NSObject, @unchecked Sendable {
         for window in timeWindows {
             let meds = medications.filter { $0.isActive && $0.timeWindowIDs.contains(window.id) }
             guard !meds.isEmpty else { continue }
-            let names = meds.map { $0.name }.joined(separator: ", ")
+            let names = "Open DoseLuma to review this reminder."
 
             // 1. Window opens
             add(id: "doseluma.\(window.id).open",

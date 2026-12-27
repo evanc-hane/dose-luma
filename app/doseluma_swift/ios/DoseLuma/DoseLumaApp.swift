@@ -43,7 +43,6 @@ struct DoseLumaApp: App {
                     Task { await APIClient.shared.checkConnection() }
                     UIApplication.shared.registerForRemoteNotifications()
                     NotificationManager.shared.requestPermission()
-                    BackendClient.shared.connect()
                 }
         }
     }

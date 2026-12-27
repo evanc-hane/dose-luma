@@ -2,101 +2,48 @@ import SwiftUI
 
 struct AlertActionView: View {
     let alert: MissedAlert
+    var phone: String? = nil
     let onAction: (String) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 24) {
-                // Alert summary card
-                VStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 48))
-                        .foregroundStyle(.orange)
-                    Text("\(alert.patientName) missed their \(alert.windowName) medications")
-                        .font(.title3.bold())
-                        .multilineTextAlignment(.center)
-                    Text(alert.medicationName)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Text(alert.scheduledDate)
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
-                .padding()
-                .frame(maxWidth: .infinity)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-                // Action buttons
-                VStack(spacing: 12) {
-                    Text("What would you like to do?")
+            List {
+                Section {
+                    Label(alert.title, systemImage: "exclamationmark.triangle.fill")
                         .font(.headline)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                    actionButton(
-                        label: "Call \(alert.patientName)",
-                        icon: "phone.fill",
-                        color: .green,
-                        action: "called"
-                    ) {
-                        if let url = URL(string: "tel://\(alert.patientName)") {
-                            #if os(iOS)
-                            UIApplication.shared.open(url)
-                            #endif
+                        .foregroundStyle(alert.priority == "critical" ? Color.red : Color.orange)
+                    Text(alert.patientName)
+                    Text(alert.medicationName)
+                    Text(alert.scheduledDate).foregroundStyle(.secondary)
+                }
+                #if os(iOS)
+                if let phone {
+                    let digits = phone.filter { $0.isNumber || $0 == "+" }
+                    if !digits.isEmpty, let call = URL(string: "tel:" + digits),
+                       let message = URL(string: "sms:" + digits) {
+                        Section("Contact") {
+                            Link("Call patient", destination: call)
+                            Link("Open Messages", destination: message)
                         }
                     }
-
-                    actionButton(
-                        label: "Send Message",
-                        icon: "message.fill",
-                        color: .blue,
-                        action: "messaged"
-                    ) {
-                        // Opens Messages; phone number would need to come from patient profile
-                    }
-
-                    actionButton(
-                        label: "Schedule Visit",
-                        icon: "figure.walk",
-                        color: .purple,
-                        action: "visit_scheduled"
-                    ) {}
-
-                    actionButton(
-                        label: "Ask Someone to Check In",
-                        icon: "person.2.fill",
-                        color: .orange,
-                        action: "delegated"
-                    ) {}
                 }
-
-                Spacer()
+                #endif
+                Section {
+                    Button("Acknowledge alert") {
+                        onAction("acknowledged")
+                        dismiss()
+                    }
+                } footer: {
+                    Text("Acknowledging stops further escalation for this alert. Opening a call or message does not acknowledge it.")
+                }
             }
-            .padding()
-            .navigationTitle("Respond to Alert")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
+            .navigationTitle("Check-in alert")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Dismiss") { dismiss() }
+                    Button("Close") { dismiss() }
                 }
             }
-        }
-    }
-
-    private func actionButton(label: String, icon: String, color: Color,
-                              action: String, sideEffect: @escaping () -> Void) -> some View {
-        Button {
-            sideEffect()
-            onAction(action)
-            dismiss()
-        } label: {
-            Label(label, systemImage: icon)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding()
-                .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .foregroundStyle(color)
         }
     }
 }

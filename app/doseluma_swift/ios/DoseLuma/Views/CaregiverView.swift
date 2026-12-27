@@ -12,18 +12,20 @@ final class CaregiverViewModel: ObservableObject {
     @Published var errorMessage: String?
 
     func refresh() async {
-        guard UserSession.shared.isLoggedIn else { return }
+        guard !isLoading, UserSession.shared.isLoggedIn else { return }
+        let original = UserSession.shared.currentUser?.id
         isLoading = true
+        defer { isLoading = false }
         errorMessage = nil
         do {
             let p: LinkListResponse = try await APIClient.shared.getWithUserToken("/api/link/patients")
             let a: AlertListResponse = try await APIClient.shared.getWithUserToken("/api/alerts")
+            guard original == UserSession.shared.currentUser?.id else { return }
             patients = p.links
             alerts   = a.alerts.filter { !$0.isResolved }
         } catch {
             errorMessage = error.localizedDescription
         }
-        isLoading = false
     }
 
     func recordAction(alertID: String, action: String) async {
@@ -36,7 +38,7 @@ final class CaregiverViewModel: ObservableObject {
             )
             await refresh()
         } catch {
-            debugPrint("[CaregiverVM] action error: \(error)")
+            errorMessage = "Could not acknowledge this alert. Please try again."
         }
     }
 }
@@ -52,13 +54,19 @@ struct CaregiverView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
+                    if model.isLoading { ProgressView("Checking for updates…") }
+                    if let message = model.errorMessage {
+                        Label(message, systemImage: "exclamationmark.triangle")
+                        Button("Retry") { Task { await model.refresh() } }
+                            .buttonStyle(.bordered)
+                    }
                     // Unresolved alerts
                     if !model.alerts.isEmpty {
                         alertsSection
                     }
 
                     // Patients list
-                    patientsSection
+                    if !model.isLoading && model.errorMessage == nil { patientsSection }
                 }
                 .padding()
                 .padding(.bottom, 80)
@@ -70,7 +78,7 @@ struct CaregiverView: View {
                 PatientDetailView(patient: patient)
             }
             .sheet(item: $activeAlert) { alert in
-                AlertActionView(alert: alert) { action in
+                AlertActionView(alert: alert, phone: model.patients.first { $0.userID == alert.patientID }?.phone) { action in
                     Task { await model.recordAction(alertID: alert.id, action: action) }
                 }
             }
@@ -81,13 +89,13 @@ struct CaregiverView: View {
 
     private var alertsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Missed Medications", systemImage: "exclamationmark.triangle.fill")
+            Label("Check-in alerts", systemImage: "exclamationmark.triangle.fill")
                 .font(.headline)
                 .foregroundStyle(.orange)
 
             ForEach(model.alerts) { alert in
-                AlertCard(alert: alert)
-                    .onTapGesture { activeAlert = alert }
+                Button { activeAlert = alert } label: { AlertCard(alert: alert) }
+                    .buttonStyle(.plain)
             }
         }
         .padding()
@@ -112,8 +120,8 @@ struct CaregiverView: View {
                 .padding()
             } else {
                 ForEach(model.patients) { patient in
-                    PatientCard(patient: patient)
-                        .onTapGesture { selectedPatient = patient }
+                    Button { selectedPatient = patient } label: { PatientCard(patient: patient) }
+                        .buttonStyle(.plain)
                 }
             }
         }
@@ -130,9 +138,10 @@ struct AlertCard: View {
     var body: some View {
         HStack(spacing: 12) {
             Circle()
-                .fill(Color.orange)
+                .fill(alert.priority == "critical" ? Color.red : Color.orange)
                 .frame(width: 10, height: 10)
             VStack(alignment: .leading, spacing: 2) {
+                Text(alert.title).font(.headline)
                 Text(alert.patientName)
                     .font(.subheadline.bold())
                 Text("\(alert.windowName) · \(alert.medicationName)")

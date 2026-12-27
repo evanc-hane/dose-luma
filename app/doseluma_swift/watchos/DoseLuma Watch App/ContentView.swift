@@ -124,20 +124,19 @@ struct WatchMedicationsView: View {
                     .font(.headline)
                     .foregroundStyle(.orange)
 
-                if pending.isEmpty {
-                    VStack(spacing: 6) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.title2)
-                            .foregroundStyle(.green)
-                        Text("All done!")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                if let notice = session.notice {
+                    Label(notice, systemImage: "clock")
+                }
+                if let date = session.lastSchedule, Calendar.current.isDateInToday(date) {
+                    if pending.isEmpty && session.notice == nil {
+                        Text("No pending reminders").font(.body)
                     }
-                    .padding(.top, 20)
-                } else {
-                    ForEach(pending) { med in
+                    ForEach(pending, id: \.rowID) { med in
                         WatchMedCard(med: med, session: session)
                     }
+                } else {
+                    Text(session.isReachable ? "Sync today’s schedule" : "Waiting for iPhone")
+                        .font(.body)
                 }
 
                 Button {
@@ -167,7 +166,7 @@ struct WatchMedCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(med.name)
                         .font(.caption.bold())
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(med.dosage.isEmpty ? med.windowRaw : med.dosage)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -178,10 +177,9 @@ struct WatchMedCard: View {
                     .foregroundStyle(.secondary)
             }
 
-            HStack(spacing: 6) {
+            VStack(spacing: 6) {
                 Button {
-                    WKInterfaceDevice.current().play(.success)
-                    session.markTaken(medication: med)
+                    confirmed = true
                 } label: {
                     Label("Taken", systemImage: "checkmark")
                         .font(.caption2.bold())
@@ -189,6 +187,10 @@ struct WatchMedCard: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.green)
+                .confirmationDialog("Have you already taken \(med.name)?", isPresented: $confirmed, titleVisibility: .visible) {
+                    Button("Yes, already taken") { session.markTaken(medication: med) }
+                    Button("Cancel", role: .cancel) {}
+                }
 
                 Button {
                     WKInterfaceDevice.current().play(.failure)

@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct DoseLumaServerApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var store = MedicationStore()
 
     var body: some Scene {
@@ -15,7 +16,11 @@ struct DoseLumaServerApp: App {
                     SyncService.shared.register(store: store)
                     Task { await APIClient.shared.checkConnection() }
                     NotificationManager.shared.requestPermission()
-                    BackendClient.shared.connect()
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active, UserSession.shared.isLoggedIn {
+                        BackendClient.shared.connect()
+                    }
                 }
                 .frame(minWidth: 480, minHeight: 600)
         }

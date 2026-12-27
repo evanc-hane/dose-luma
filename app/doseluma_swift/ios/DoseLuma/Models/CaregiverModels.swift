@@ -69,10 +69,23 @@ struct MissedAlert: Identifiable, Decodable {
     let scheduledDate: String
     let alertedAt: String
     let action: String?
+    let type: String?
+    let priority: String?
+    var title: String {
+        switch type {
+        case "distress": return "Urgent request for help"
+        case "no_response": return "No response to check-in"
+        case "overdose_risk": return "Possible duplicate dose"
+        case "refused": return "Dose declined"
+        case "delayed": return "Dose delayed"
+        case "confused": return "Clarification needed"
+        default: return "Missed reminder"
+        }
+    }
     let actionBy: String?
     let actionAt: String?
     enum CodingKeys: String, CodingKey {
-        case id, action
+        case id, action, type, priority
         case patientID      = "patient_id"
         case patientName    = "patient_name"
         case medicationName = "medication_name"

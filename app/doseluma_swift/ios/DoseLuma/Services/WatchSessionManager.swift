@@ -80,6 +80,7 @@ final class WatchSessionManager: NSObject, ObservableObject {
         guard let data = try? JSONEncoder().encode(meds) else { return }
         let payload: [String: Any] = [
             WCMessageKey.type:     WCMessageKey.schedule,
+            WCMessageKey.dateEpoch: today.timeIntervalSince1970,
             WCMessageKey.schedule: data
         ]
 
@@ -158,10 +159,17 @@ extension WatchSessionManager: WCSessionDelegate {
               let id       = UUID(uuidString: idString),
               let winRaw   = message[WCMessageKey.windowRaw] as? String,
               let window   = store.timeWindow(byID: winRaw),
-              message[WCMessageKey.dateEpoch] as? Double != nil
+              let epoch = message[WCMessageKey.dateEpoch] as? Double,
+              Calendar.current.isDateInToday(Date(timeIntervalSince1970: epoch)),
+              store.profileID == UserSession.shared.currentUser?.id, store.profileID != nil
         else { return }
 
-        guard let med = store.medications.first(where: { $0.id == id }) else { return }
+        guard let med = store.medications.first(where: { $0.id == id && $0.isActive }),
+              med.timeWindowIDs.contains(winRaw),
+              store.status(for: med, window: window) == nil else {
+            pushSchedule()
+            return
+        }
 
         switch status {
         case .taken:   store.logTaken(med, window: window, source: .watch)

@@ -11,6 +11,7 @@ struct AdministrationView: View {
     @State private var showScanner  = false
     @State private var scannedText: String?
     @State private var scanVerified = false
+    @State private var confirmDose: Medication?
 
     /// Live-computed so the list shrinks as doses are logged.
     private var pending: [Medication] { store.pendingMedications(for: window) }
@@ -26,6 +27,18 @@ struct AdministrationView: View {
                 } else {
                     completionView
                 }
+            }
+            .alert("Confirm completed dose", isPresented: Binding(
+                get: { confirmDose != nil }, set: { if !$0 { confirmDose = nil } }
+            ), presenting: confirmDose) { selected in
+                Button("Already taken") {
+                    guard current?.id == selected.id else { return }
+                    store.logTaken(selected, window: window)
+                    resetScanState()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { selected in
+                Text("Have you already taken \(selected.name) for \(window.name)?")
             }
             .navigationTitle("\(window.name) Medications")
             #if os(iOS)
@@ -118,17 +131,21 @@ struct AdministrationView: View {
 
                 // OCR verification section
                 if scanVerified {
-                    Label("Label verified via OCR scan", systemImage: "checkmark.seal.fill")
+                    Label("Possible label match. Check the original before confirming.", systemImage: "doc.text.magnifyingglass")
                         .foregroundStyle(.green)
                         .font(.subheadline.bold())
                 } else {
                     VStack(spacing: 8) {
+                        if scannedText != nil {
+                            Label("No matching text found. Check the label manually.", systemImage: "exclamationmark.triangle")
+                                .foregroundStyle(.orange)
+                        }
                         Button {
                             scannedText  = nil
                             scanVerified = false
                             showScanner  = true
                         } label: {
-                            Label("Scan Label to Verify", systemImage: "camera.viewfinder")
+                            Label("Compare label text", systemImage: "camera.viewfinder")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
@@ -145,8 +162,7 @@ struct AdministrationView: View {
                 // Action buttons
                 VStack(spacing: 12) {
                     Button {
-                        store.logTaken(med, window: window)
-                        resetScanState()
+                        confirmDose = med
                     } label: {
                         Label("Mark as Taken", systemImage: "checkmark.circle.fill")
                             .font(.title3.bold())

@@ -23,7 +23,7 @@ struct LiveKitConnectResponse: Decodable {
 }
 
 enum VoiceAgentClient {
-    static func connect(backendURL: String, userIdentity: String, userName: String) async throws -> LiveKitConnectResponse {
+    @MainActor static func connect(backendURL: String, userIdentity: String, userName: String) async throws -> LiveKitConnectResponse {
         let base = backendURL.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard let url = URL(string: "\(base)/api/livekit/connect") else {
@@ -32,6 +32,8 @@ enum VoiceAgentClient {
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        request.timeoutInterval = 10
+        request.setValue(UserSession.shared.token, forHTTPHeaderField: "x-user-token")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode([
             "room_name": "",

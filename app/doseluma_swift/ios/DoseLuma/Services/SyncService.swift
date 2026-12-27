@@ -1,13 +1,19 @@
 import Foundation
+import Combine
 
 @MainActor
-final class SyncService {
+final class SyncService: ObservableObject {
     static let shared = SyncService()
-
-    private init() {
-        // Load persisted deleted medication IDs
-        loadDeletedMedicationIDs()
+    @Published private(set) var issue: String?
+    @Published private(set) var hasConflict = false
+    private var nextSync = Date.distantPast
+    private var delay: TimeInterval = 2
+    private var pendingKey: String { "doseluma.\(medicationStore?.profileID ?? "").pendingConfirmations" }
+    private var pendingIDs: [String] {
+        get { UserDefaults.standard.stringArray(forKey: pendingKey) ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: pendingKey) }
     }
+    private var revisionKey: String { "doseluma.\(medicationStore?.profileID ?? "").revision" }
 
     private weak var medicationStore: MedicationStore?
     private var heartbeatTask: Task<Void, Never>?
@@ -18,9 +24,9 @@ final class SyncService {
     
     // Track recent local changes to prevent server from overwriting them
     private var recentlyDeletedMedicationIDs: Set<UUID> = []
-    private var deletionClearTask: Task<Void, Never>?
+
     
-    private let deletedMedsKey = "doseluma.deleted_medication_ids"
+    private var deletedMedsKey: String { "doseluma.\(medicationStore?.profileID ?? "").deleted_medication_ids" }
 
     private var deviceID: String {
         if let id = UserDefaults.standard.string(forKey: "doseluma.device_id"), !id.isEmpty {
@@ -33,7 +39,20 @@ final class SyncService {
 
     func register(store: MedicationStore) {
         medicationStore = store
+        selectProfile(UserSession.shared.currentUser?.id)
         ensureHeartbeatLoop()
+    }
+
+    func selectProfile(_ id: String?) {
+        medicationStore?.selectProfile(id)
+        recentlyDeletedMedicationIDs = []
+        latestVitals = []
+        if id != nil { loadDeletedMedicationIDs() }
+        issue = nil
+        hasConflict = false
+        shouldSyncImmediately = true
+        nextSync = .distantPast
+        WatchSessionManager.shared.pushSchedule()
     }
     
     // MARK: - Persistence of Deleted IDs
@@ -44,8 +63,7 @@ final class SyncService {
             return
         }
         recentlyDeletedMedicationIDs = Set(uuidStrings.compactMap { UUID(uuidString: $0) })
-        print("📂 SyncService: Loaded \(recentlyDeletedMedicationIDs.count) deleted medication IDs from storage")
-        
+
         // DON'T auto-clear on startup anymore - let them accumulate
         // User can manually clear if needed, or they'll clear after successful sync confirmations
     }
@@ -54,7 +72,6 @@ final class SyncService {
         let uuidStrings = recentlyDeletedMedicationIDs.map { $0.uuidString }
         if let data = try? JSONEncoder().encode(uuidStrings) {
             UserDefaults.standard.set(data, forKey: deletedMedsKey)
-            print("💾 SyncService: Saved \(uuidStrings.count) deleted medication IDs to storage")
         }
     }
     
@@ -62,12 +79,10 @@ final class SyncService {
     func clearDeletedMedication(_ medicationID: UUID) {
         recentlyDeletedMedicationIDs.remove(medicationID)
         saveDeletedMedicationIDs()
-        print("✅ SyncService: Cleared medication \(medicationID) from deleted tracking")
     }
     
     /// Clear all deleted medication tracking (for testing/debugging)
     func clearAllDeletedMedications() {
-        print("🧹 SyncService: Clearing ALL deleted medication tracking")
         recentlyDeletedMedicationIDs.removeAll()
         saveDeletedMedicationIDs()
     }
@@ -78,12 +93,10 @@ final class SyncService {
     }
 
     func syncMedications(_ medications: [Medication]) {
-        print("📤 SyncService: Syncing \(medications.count) medications to server")
         requestImmediateSync()
     }
     
     func markMedicationDeleted(_ medicationID: UUID) {
-        print("🗑️ SyncService: Marking medication \(medicationID) as permanently deleted (until manually cleared)")
         recentlyDeletedMedicationIDs.insert(medicationID)
         saveDeletedMedicationIDs()
         
@@ -92,6 +105,9 @@ final class SyncService {
     }
 
     func pushAdherence(_ record: AdherenceRecord, source: AdherenceSource = .phone) {
+        if record.status == .taken, medicationStore?.profileID != nil {
+            pendingIDs.append(record.id.uuidString)
+        }
         requestImmediateSync()
     }
 
@@ -114,21 +130,13 @@ final class SyncService {
     }
 
     func logPillScan(analysis: PillAnalysis, matches: [MedicationMatch], linkedMedicationID: UUID? = nil) {
-        guard ServerConfiguration.shared.isConfigured else { return }
-        let payload = PillScanLogRequest(
-            deviceID: deviceID,
-            medicationID: linkedMedicationID?.uuidString,
-            scanType: "pill_image",
-            pillAnalysis: SyncPillAnalysis(analysis),
-            matches: matches.map(SyncMedicationMatch.init),
-            scannedAt: Date()
-        )
+        // Only transmit an event count. Images, OCR text and matches stay local.
+        guard let token = UserSession.shared.token else { return }
+        let event = ["device_id": deviceID, "scan_type": "pill_image",
+                     "scanned_at": ISO8601DateFormatter().string(from: Date())]
         Task {
-            do {
-                let _: SyncAckResponse = try await APIClient.shared.post("/api/scans", body: payload)
-            } catch {
-                debugPrint("[SyncService] pill scan log failed: \(error)")
-            }
+            let _: EmptyResponse? = try? await APIClient.shared.postWithUserToken(
+                "/api/scans", body: event, userToken: token)
         }
     }
 
@@ -149,16 +157,19 @@ final class SyncService {
     }
 
     private func syncHeartbeatIfNeeded() async {
-        guard shouldSyncImmediately || !isSyncInFlight else { return }
+        guard !hasConflict, shouldSyncImmediately || Date() >= nextSync else { return }
         guard let medicationStore,
               ServerConfiguration.shared.isConfigured,
               let currentUser = UserSession.shared.currentUser,
+              medicationStore.profileID == currentUser.id, currentUser.role.showsPatientTabs,
               let token = UserSession.shared.token,
               !token.isEmpty else {
             return
         }
         guard !isSyncInFlight else { return }
 
+        let generation = medicationStore.editGeneration
+        shouldSyncImmediately = false
         isSyncInFlight = true
         defer { isSyncInFlight = false }
 
@@ -178,6 +189,7 @@ final class SyncService {
         let request = MobileSyncRequest(
             deviceID: deviceID,
             currentScreen: currentScreen,
+            revision: UserDefaults.standard.integer(forKey: revisionKey),
             snapshot: snapshot
         )
 
@@ -187,71 +199,73 @@ final class SyncService {
                 body: request,
                 userToken: token
             )
-            print("📥 SyncService: Received response with \(response.medications.count) medications")
-            var authoritativeMeds = response.medications.compactMap(\.asMedication)
-            
-            // Get the IDs of medications the server is sending
-            let serverMedicationIDs = Set(authoritativeMeds.map(\.id))
-            
-            // Check if any of our "deleted" medications are NOT in the server's list anymore
-            // If so, the server has successfully processed the deletion and we can stop filtering
-            var clearedDeletions: [UUID] = []
-            for deletedID in recentlyDeletedMedicationIDs {
-                if !serverMedicationIDs.contains(deletedID) {
-                    clearedDeletions.append(deletedID)
-                }
+            guard currentUser.id == medicationStore.profileID, token == UserSession.shared.token else { return }
+            if let revision = response.revision {
+                UserDefaults.standard.set(revision, forKey: revisionKey)
             }
-            
-            // Clear successfully deleted medications from our tracking
-            if !clearedDeletions.isEmpty {
-                for id in clearedDeletions {
-                    recentlyDeletedMedicationIDs.remove(id)
-                }
-                saveDeletedMedicationIDs()
-                print("✅ SyncService: Server confirmed \(clearedDeletions.count) deletion(s), cleared from tracking")
-            }
-            
-            // Filter out medications that were recently deleted locally
-            let beforeFilter = authoritativeMeds.count
-            authoritativeMeds.removeAll { med in
-                recentlyDeletedMedicationIDs.contains(med.id)
-            }
-            if authoritativeMeds.count < beforeFilter {
-                print("🚫 SyncService: Filtered out \(beforeFilter - authoritativeMeds.count) recently deleted medication(s)")
-            }
-            
-            let authoritativeAdherence = response.adherenceRecords.compactMap(\.asAdherenceRecord)
-            let authoritativeWindows = response.timeWindows.compactMap(\.asTimeWindow)
-            print("🔄 SyncService: Applying authoritative snapshot with \(authoritativeMeds.count) medications")
-            medicationStore.applyAuthoritativeSnapshot(
-                medications: authoritativeMeds,
-                adherenceRecords: authoritativeAdherence,
-                timeWindows: authoritativeWindows
-            )
-            if let patientName = response.patient?.displayName, !patientName.isEmpty, currentUser.displayName != patientName {
-                debugPrint("[SyncService] server-authoritative profile name: \(patientName)")
-            }
-            shouldSyncImmediately = false
-        } catch {
-            if shouldForceLogout(for: error) {
-                medicationStore.applyAuthoritativeSnapshot(medications: [], adherenceRecords: [], timeWindows: [])
-                UserSession.shared.logout()
-                debugPrint("[SyncService] device access revoked by server; logging out")
+            guard generation == medicationStore.editGeneration else {
+                requestImmediateSync()
                 return
             }
-            debugPrint("[SyncService] heartbeat sync failed: \(error)")
+            try apply(response, to: medicationStore)
+            // Only explicit phone/watch actions enter this queue. Never infer a
+            // dose from an uploaded snapshot, a transcript or an OCR match.
+            for id in pendingIDs {
+                guard token == UserSession.shared.token else { return }
+                if let record = medicationStore.adherenceRecords.first(where: { $0.id.uuidString == id }),
+                   Calendar.current.isDateInToday(record.scheduledDate) {
+                    do { try await APIClient.shared.confirmDose(record, token: token) }
+                    catch APIError.httpError(let code, _) where [403, 404, 409].contains(code) {
+                        // Local-only window, no voice schedule, or already locked.
+                    }
+                }
+                guard token == UserSession.shared.token else { return }
+                pendingIDs.removeAll { $0 == id }
+            }
+            delay = 2
+            issue = nil
+            nextSync = Date().addingTimeInterval(30)
+        } catch {
+            guard token == UserSession.shared.token else { return }
+            if case APIError.httpError(409, _) = error { hasConflict = true }
+            issue = hasConflict ? "Another device has a newer snapshot. Local changes are paused."
+                                : "Sync delayed. Your changes are saved on this device."
+            nextSync = Date().addingTimeInterval(delay)
+            delay = min(60, delay * 2)
         }
     }
 
-    private func shouldForceLogout(for error: Error) -> Bool {
-        guard case let APIError.httpError(statusCode, body) = error else { return false }
-        guard statusCode == 401 || statusCode == 403 else { return false }
-
-        let normalizedBody = body.lowercased()
-        if normalizedBody.contains("device is no longer linked") || normalizedBody.contains("invalid or expired session") {
-            return true
+    func restoreAfterConfirmation() async {
+        guard hasConflict, !isSyncInFlight, let store = medicationStore else { return }
+        let before = store.editGeneration
+        isSyncInFlight = true
+        defer { isSyncInFlight = false }
+        do {
+            let response: MobileSyncResponse = try await APIClient.shared.getWithUserToken("/api/mobile/sync")
+            guard before == store.editGeneration, store.profileID == UserSession.shared.currentUser?.id,
+                  let revision = response.revision else { return }
+            try apply(response, to: store, replacing: true)
+            UserDefaults.standard.set(revision, forKey: revisionKey)
+            pendingIDs = []
+            clearAllDeletedMedications()
+            issue = nil
+            hasConflict = false
+            requestImmediateSync()
+        } catch {
+            issue = "Could not load the server copy. Local data is unchanged."
         }
-        return false
+    }
+
+    private func apply(_ response: MobileSyncResponse, to store: MedicationStore, replacing: Bool = false) throws {
+        let meds = response.medications.compactMap(\.asMedication)
+        let records = response.adherenceRecords.compactMap(\.asAdherenceRecord)
+        let windows = response.timeWindows.compactMap(\.asTimeWindow)
+        guard meds.count == response.medications.count, records.count == response.adherenceRecords.count,
+              windows.count == response.timeWindows.count else { throw URLError(.cannotParseResponse) }
+        let visible = meds.filter { replacing || !recentlyDeletedMedicationIDs.contains($0.id) }
+        if !replacing, visible == store.medications, windows == store.sortedTimeWindows,
+           records.map(\.id) == store.adherenceRecords.map(\.id) { return }
+        store.applyAuthoritativeSnapshot(medications: visible, adherenceRecords: records, timeWindows: windows)
     }
 }
 
@@ -260,21 +274,16 @@ enum AdherenceSource: String, Encodable {
     case watch = "watch"
 }
 
-private struct SyncAckResponse: Decodable {
-    let accepted: Int?
-    let synced: Int?
-    let conflicts: [String]?
-}
-
 private struct MobileSyncRequest: Encodable {
     let deviceID: String
     let currentScreen: String
+    let revision: Int
     let snapshot: MobileSnapshotPayload
 
     enum CodingKeys: String, CodingKey {
         case deviceID = "device_id"
         case currentScreen = "current_screen"
-        case snapshot
+        case snapshot, revision
     }
 }
 
@@ -400,6 +409,7 @@ private struct LiveVitalReading: Encodable {
 }
 
 private struct MobileSyncResponse: Decodable {
+    let revision: Int?
     let serverTime: String?
     let patient: SyncPatientResponse?
     let timeWindows: [SyncTimeWindowResponse]
@@ -408,7 +418,7 @@ private struct MobileSyncResponse: Decodable {
     let vitals: [SyncVitalResponse]
 
     enum CodingKeys: String, CodingKey {
-        case patient, medications, vitals
+        case patient, medications, vitals, revision
         case serverTime = "server_time"
         case timeWindows = "time_windows"
         case adherenceRecords = "adherence_records"
@@ -521,9 +531,8 @@ private struct SyncAdherenceRecordResponse: Decodable {
             return nil
         }
 
-        let scheduled = Self.dayFormatter.date(from: scheduledDate)
-            ?? Self.isoFormatter.date(from: scheduledDate)
-            ?? Date()
+        guard let scheduled = Self.isoFormatter.date(from: scheduledDate)
+            ?? Self.dayFormatter.date(from: scheduledDate) else { return nil }
         let taken = takenAt.isEmpty ? nil : Self.isoFormatter.date(from: takenAt)
 
         return AdherenceRecord(
@@ -557,77 +566,5 @@ private struct SyncVitalResponse: Decodable {
     enum CodingKeys: String, CodingKey {
         case type, value, unit, source
         case recordedAt = "recorded_at"
-    }
-}
-
-private struct PillScanLogRequest: Encodable {
-    let deviceID: String
-    let medicationID: String?
-    let scanType: String
-    let pillAnalysis: SyncPillAnalysis
-    let matches: [SyncMedicationMatch]
-    let scannedAt: String
-
-    enum CodingKeys: String, CodingKey {
-        case matches
-        case deviceID = "device_id"
-        case medicationID = "medication_id"
-        case scanType = "scan_type"
-        case pillAnalysis = "pill_analysis"
-        case scannedAt = "scanned_at"
-    }
-
-    init(deviceID: String, medicationID: String?, scanType: String,
-         pillAnalysis: SyncPillAnalysis, matches: [SyncMedicationMatch], scannedAt: Date) {
-        self.deviceID = deviceID
-        self.medicationID = medicationID
-        self.scanType = scanType
-        self.pillAnalysis = pillAnalysis
-        self.matches = matches
-        self.scannedAt = ISO8601DateFormatter().string(from: scannedAt)
-    }
-}
-
-private struct SyncPillAnalysis: Encodable {
-    let shape: String
-    let dominantColor: String
-    let secondaryColor: String?
-    let imprint: String?
-    let ocrText: String
-
-    enum CodingKeys: String, CodingKey {
-        case shape, imprint
-        case dominantColor = "dominant_color"
-        case secondaryColor = "secondary_color"
-        case ocrText = "ocr_text"
-    }
-
-    init(_ analysis: PillAnalysis) {
-        shape = analysis.shape.rawValue
-        dominantColor = analysis.dominantColor
-        secondaryColor = analysis.secondaryColor
-        imprint = {
-            guard let imprint = analysis.imprint, !imprint.isEmpty else { return nil }
-            return imprint
-        }()
-        ocrText = analysis.fullText
-    }
-}
-
-private struct SyncMedicationMatch: Encodable {
-    let medicationID: String
-    let confidence: Double
-    let matchedOn: [String]
-
-    enum CodingKeys: String, CodingKey {
-        case confidence
-        case medicationID = "medication_id"
-        case matchedOn = "matched_on"
-    }
-
-    init(_ match: MedicationMatch) {
-        medicationID = match.id.uuidString
-        confidence = match.confidence
-        matchedOn = [match.matchSource.rawValue]
     }
 }

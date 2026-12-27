@@ -13,15 +13,13 @@ enum APIError: LocalizedError {
         switch self {
         case .notConfigured:
             return "No server configured."
-        case .httpError(let code, let body):
-            if !body.isEmpty {
-                return "Server returned status \(code): \(body)"
-            }
-            return "Server returned status \(code)."
-        case .networkError(let e):
-            return "Network error: \(e.localizedDescription)"
-        case .decodingError(let e):
-            return "Could not parse server response: \(e.localizedDescription)"
+        case .httpError(401, _): return "Please sign in again."
+        case .httpError(403, _): return "Check your profile, password or sharing permissions."
+        case .httpError(409, _): return "Another device changed this record. Review it before continuing."
+        case .httpError(422, _): return "Check the details you entered."
+        case .httpError: return "The server could not complete this request. Try again."
+        case .networkError: return "Cannot reach the household server. Check your connection."
+        case .decodingError: return "The server response could not be read."
         }
     }
 }
@@ -71,9 +69,7 @@ final class APIClient: ObservableObject {
             let health = try JSONDecoder().decode(HealthResponse.self, from: data)
             config.activeHost = config.host
             config.connectionStatus = .connected(version: health.version ?? health.status)
-            print("[APIClient] Connected to \(config.host):\(config.port), status=\(health.status)")
         } catch {
-            print("[APIClient] health check failed: \(error.localizedDescription)")
             config.connectionStatus = .unreachable(reason: error.localizedDescription)
         }
     }
@@ -105,6 +101,33 @@ final class APIClient: ObservableObject {
         )
     }
 
+    func requestCaregiverHelp(eventID: UUID) async throws {
+        guard let token = UserSession.shared.token else { throw APIError.notConfigured }
+        let _: EmptyResponse = try await performRequest(
+            method: "POST", path: "/api/alerts/help", queryParams: [:],
+            extraHeaders: ["x-user-token": token, "Idempotency-Key": eventID.uuidString], body: nil
+        )
+    }
+
+    func confirmDose(_ record: AdherenceRecord, token: String) async throws {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let _: EmptyResponse = try await performRequest(
+            method: "POST", path: "/api/adherence/\(record.medicationId.uuidString)/taken",
+            queryParams: ["day": formatter.string(from: record.scheduledDate), "window": record.windowID],
+            extraHeaders: ["x-user-token": token, "Idempotency-Key": record.id.uuidString], body: nil
+        )
+    }
+
+    func setSharing(with id: String, allowed: Bool) async throws {
+        guard let token = UserSession.shared.token else { throw APIError.notConfigured }
+        let _: EmptyResponse = try await performRequestWithRetry(
+            method: allowed ? "PUT" : "DELETE", path: "/api/link/caregivers/" + id,
+            queryParams: [:], extraHeaders: ["x-user-token": token], body: nil
+        )
+    }
+
     // MARK: - Automatic JWT refresh on 401
     //
     // If the server returns 401, attempts to refresh the JWT via
@@ -119,19 +142,17 @@ final class APIClient: ObservableObject {
                                             queryParams: queryParams,
                                             extraHeaders: extraHeaders, body: body)
         } catch APIError.httpError(let statusCode, let errorBody) where statusCode == 401 {
-            print("[APIClient] Got 401 on \(method) \(path), attempting JWT refresh...")
+            guard UserSession.shared.token == extraHeaders["x-user-token"] else { throw APIError.notConfigured }
             let refreshed = await UserSession.shared.refreshJWT()
-            print("[APIClient] JWT refresh result: \(refreshed)")
+
             guard refreshed else {
-                print("[APIClient] Refresh failed, propagating 401")
                 throw APIError.httpError(statusCode: 401, body: errorBody)
             }
 
             guard let newToken = UserSession.shared.token else {
-                print("[APIClient] No token after refresh, throwing notConfigured")
                 throw APIError.notConfigured
             }
-            print("[APIClient] Retrying \(method) \(path) with new token")
+
             var retryHeaders = extraHeaders
             retryHeaders["x-user-token"] = newToken
             return try await performRequest(method: method, path: path,

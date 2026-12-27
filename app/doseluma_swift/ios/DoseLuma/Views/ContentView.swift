@@ -29,6 +29,7 @@ struct MainTabView: View {
     @EnvironmentObject private var session: UserSession
     @ObservedObject private var backendClient = BackendClient.shared
     @State private var selectedTab: Tab = .schedule
+    @State private var confirmVoice = false
 
     private enum Tab: Hashable {
         case schedule
@@ -75,19 +76,25 @@ struct MainTabView: View {
                 if !role.showsPatientTabs && role.showsCaregiverTab {
                     selectedTab = .caregiver
                 }
+                backendClient.connect()
                 SyncService.shared.updateVisibleScreen(screenName(for: selectedTab))
             }
             .onChange(of: selectedTab) { _, newValue in
                 SyncService.shared.updateVisibleScreen(screenName(for: newValue))
             }
             .onChange(of: backendClient.pendingCheckIn) { _, checkIn in
-                // Scheduled check-in fired server-side (scheduler.py) and the
-                // agent is already in the room — jump to Voice and join it,
-                // same as if the patient had pressed the call button.
                 guard checkIn != nil, role.showsPatientTabs else { return }
-                selectedTab = .voice
-                VoiceSessionModel.shared.start()
-                backendClient.pendingCheckIn = nil
+                confirmVoice = true
+            }
+            .alert("Start a voice check-in?", isPresented: $confirmVoice) {
+                Button("Start with microphone") {
+                    selectedTab = .voice
+                    backendClient.pendingCheckIn = nil
+                    VoiceSessionModel.shared.start()
+                }
+                Button("Later", role: .cancel) { backendClient.pendingCheckIn = nil }
+            } message: {
+                Text("A reminder is due. ALI will listen when you start the call.")
             }
     }
 

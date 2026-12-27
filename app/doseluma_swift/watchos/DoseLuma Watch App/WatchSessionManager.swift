@@ -11,6 +11,8 @@ final class WatchSessionManager: NSObject, ObservableObject {
 
     @Published var medications:  [WCMedication] = []
     @Published var isReachable = false
+    @Published private(set) var lastSchedule: Date?
+    @Published private(set) var notice: String?
 
     private override init() {
         super.init()
@@ -34,27 +36,34 @@ final class WatchSessionManager: NSObject, ObservableObject {
 
     func markTaken(medication: WCMedication) {
         send(type: WCMessageKey.markTaken, medication: medication)
-        removeLocal(medication)
     }
 
     func markSkipped(medication: WCMedication) {
         send(type: WCMessageKey.markSkipped, medication: medication)
-        removeLocal(medication)
     }
 
     private func send(type: String, medication: WCMedication) {
         guard WCSession.default.activationState == .activated else { return }
+        guard let lastSchedule, Calendar.current.isDateInToday(lastSchedule) else {
+            notice = "Sync today’s schedule first."
+            requestSchedule()
+            return
+        }
         let payload: [String: Any] = [
             WCMessageKey.type:         type,
             WCMessageKey.medicationId: medication.id,
             WCMessageKey.windowRaw:    medication.windowRaw,
             WCMessageKey.dateEpoch:    Date().timeIntervalSince1970
         ]
+        notice = "Waiting for iPhone confirmation."
         if WCSession.default.isReachable {
-            WCSession.default.sendMessage(payload, replyHandler: nil, errorHandler: nil)
+            WCSession.default.sendMessage(payload, replyHandler: nil) { _ in
+                WCSession.default.transferUserInfo(payload)
+            }
         } else {
             WCSession.default.transferUserInfo(payload)
         }
+        removeLocal(medication)
     }
 
     private func removeLocal(_ med: WCMedication) {
@@ -106,6 +115,10 @@ extension WatchSessionManager: WCSessionDelegate {
               let data = message[WCMessageKey.schedule] as? Data,
               let meds = try? JSONDecoder().decode([WCMedication].self, from: data)
         else { return }
+        let updated = Date(timeIntervalSince1970: message[WCMessageKey.dateEpoch] as? Double ?? 0)
+        guard updated >= (lastSchedule ?? .distantPast) else { return }
+        lastSchedule = updated
+        notice = nil
         medications = meds
     }
 }
@@ -125,6 +138,7 @@ enum WCMessageKey {
 }
 
 struct WCMedication: Codable, Identifiable {
+    var rowID: String { id + ":" + windowRaw }
     let id:        String
     let name:      String
     let dosage:    String

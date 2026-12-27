@@ -55,7 +55,7 @@ private struct StateMessage: Decodable {
 final class BackendClient: ObservableObject {
     static let shared = BackendClient()
 
-    private static let reconnectDelayNanos: UInt64 = 3_000_000_000
+    private var reconnectDelayNanos: UInt64 = 3_000_000_000
 
     @Published var backendOK: Bool?
     @Published var alerts: [RemoteAdherenceRecord] = []
@@ -95,7 +95,10 @@ final class BackendClient: ObservableObject {
     func connect() {
         disconnect()
         guard let url = stateSocketURL else { return }
-        let task = URLSession.shared.webSocketTask(with: url)
+        guard let token = UserSession.shared.token else { return }
+        var request = URLRequest(url: url)
+        request.setValue(token, forHTTPHeaderField: "x-user-token")
+        let task = URLSession.shared.webSocketTask(with: request)
         socket = task
         task.resume()
         listen(on: task)
@@ -106,6 +109,11 @@ final class BackendClient: ObservableObject {
         listenTask = nil
         socket?.cancel(with: .goingAway, reason: nil)
         socket = nil
+        knownAlertIDs = nil
+        alerts = []
+        medications = []
+        pendingCheckIn = nil
+        backendOK = nil
     }
 
     private func listen(on task: URLSessionWebSocketTask) {
@@ -114,6 +122,8 @@ final class BackendClient: ObservableObject {
             while !Task.isCancelled {
                 do {
                     let message = try await task.receive()
+                    guard self.socket === task, !Task.isCancelled else { return }
+                    reconnectDelayNanos = 3_000_000_000
                     self.backendOK = true
                     self.errorMessage = nil
                     self.apply(message)
@@ -121,7 +131,9 @@ final class BackendClient: ObservableObject {
                     guard !Task.isCancelled else { return }
                     self.backendOK = false
                     self.errorMessage = error.localizedDescription
-                    try? await Task.sleep(nanoseconds: Self.reconnectDelayNanos)
+                    let wait = reconnectDelayNanos
+                    reconnectDelayNanos = min(wait * 2, 60_000_000_000)
+                    try? await Task.sleep(nanoseconds: wait)
                     guard !Task.isCancelled else { return }
                     self.connect()
                     return
@@ -165,7 +177,7 @@ final class BackendClient: ObservableObject {
         for alert in alerts where !known.contains(alert.id) {
             NotificationManager.shared.notifyCaregiverAlert(
                 title: alertTitle(for: alert.type),
-                body: alert.message?.isEmpty == false ? alert.message! : "\(alert.name) — \(alert.status)"
+                body: "Open DoseLuma to review this check-in."
             )
         }
     }
@@ -200,6 +212,8 @@ final class BackendClient: ObservableObject {
         guard let url = URL(string: "\(base)\(path)") else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        request.timeoutInterval = 8
+        request.setValue(UserSession.shared.token, forHTTPHeaderField: "x-user-token")
         let (_, response) = try await URLSession.shared.data(for: request)
         try Self.checkStatus(response)
     }

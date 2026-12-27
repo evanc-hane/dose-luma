@@ -7,6 +7,7 @@ final class PatientDetailViewModel: ObservableObject {
     @Published var todayRecords: [PatientAdherenceRecord] = []
     @Published var medications: [PatientMedication] = []
     @Published var isLoading = false
+    @Published var errorMessage: String?
 
     let patient: LinkedUser
 
@@ -15,7 +16,9 @@ final class PatientDetailViewModel: ObservableObject {
     }
 
     func load() async {
+        guard !isLoading else { return }
         isLoading = true
+        errorMessage = nil
         let today = ISO8601DateFormatter().string(from: Calendar.current.startOfDay(for: Date()))
         do {
             let adh: PatientAdherenceResponse = try await APIClient.shared.getWithUserToken(
@@ -27,7 +30,9 @@ final class PatientDetailViewModel: ObservableObject {
             todayRecords = adh.records
             medications  = meds.medications.filter { $0.isActive }
         } catch {
-            debugPrint("[PatientDetail] load error: \(error)")
+            errorMessage = error.localizedDescription
+            todayRecords = []
+            medications = []
         }
         isLoading = false
     }
@@ -50,11 +55,15 @@ struct PatientDetailView: View {
                     // Contact actions
                     contactBar
 
-                    // Today's adherence
-                    todaySection
-
-                    // Medication list
-                    medicationsSection
+                    if model.isLoading {
+                        ProgressView("Loading patient details…")
+                    } else if let problem = model.errorMessage {
+                        Label(problem, systemImage: "exclamationmark.triangle")
+                        Button("Retry") { Task { await model.load() } }
+                    } else {
+                        todaySection
+                        medicationsSection
+                    }
                 }
                 .padding()
                 .padding(.bottom, 80)

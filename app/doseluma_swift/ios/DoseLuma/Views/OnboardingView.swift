@@ -3,9 +3,7 @@ import Foundation
 
 // MARK: - Onboarding Flow
 //
-// No passwords, no accounts — identify yourself by name (the "Walled Garden"
-// philosophy: security lives at the network boundary, not inside it).
-//   Connect to the fixed backend → choose role → enter name → Main app
+// Connect to the household server and authenticate a profile.
 
 struct OnboardingView: View {
     @EnvironmentObject private var config: ServerConfiguration
@@ -61,7 +59,7 @@ private struct WelcomeStepView: View {
             VStack(spacing: 12) {
                 Text("Welcome to DoseLuma")
                     .font(.largeTitle.bold())
-                Text("Secure medication adherence tracking.\nNo passwords — just your name.")
+                Text("Medication reminders and check-ins.\nYour profile stays on your household server.")
                     .font(.title3)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -79,7 +77,7 @@ private struct WelcomeStepView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
 
-                Text("Scan a QR code from a caregiver,\nor just tell us your name to get started.")
+                Text("Create a profile or sign in to an existing one.")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .multilineTextAlignment(.center)
@@ -299,6 +297,7 @@ private struct CreateProfileStepView: View {
 
     @State private var displayName = ""
     @State private var phone       = ""
+    @State private var password = ""
 
     var body: some View {
         NavigationStack {
@@ -310,7 +309,7 @@ private struct CreateProfileStepView: View {
                             .foregroundStyle(.blue)
                         Text("What's your name?")
                             .font(.title2.bold())
-                        Text("To get started, tell us your name.\nIf you've used DoseLuma before, use the same name to see your data.")
+                        Text("Use the same name and password on each of your devices.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -324,6 +323,10 @@ private struct CreateProfileStepView: View {
                             .padding()
                             .background(Color.secondary.opacity(0.1))
                             .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                        SecureField("Password (10 or more characters)", text: $password)
+                            .textFieldStyle(.roundedBorder)
+                            .accessibilityLabel("Profile password, at least ten characters")
 
                         TextField("Phone Number (optional)", text: $phone)
                             #if os(iOS)
@@ -369,17 +372,20 @@ private struct CreateProfileStepView: View {
 
     private func submit() {
         session.errorMessage = nil
+        guard password.count >= 10 else {
+            session.errorMessage = "Enter at least ten characters for your password."
+            return
+        }
         guard !displayName.isEmpty else {
             session.errorMessage = "Please enter your name to continue."
             return
         }
         Task {
-            // Register will now auto-login if the name exists
             await session.register(
                 username: displayName, // use name as username too for simplicity
                 displayName: displayName,
                 phone: phone,
-                password: "",
+                password: password,
                 role: role
             )
         }

@@ -11,20 +11,15 @@ struct AddMedicationView: View {
 
     @State private var name            = ""
     
-    // Dosage parts
-    @State private var dosageInteger   = 0
-    @State private var dosageDecimal   = 0 // 0, 25, 50, 75
-    @State private var dosageUnit      = "mg"
-    
+    @State private var labelStrength = ""
+    @State private var reviewScan = false
+    @State private var didPrefill = false
     @State private var instructions    = ""
     @State private var din             = ""
     @State private var ndc             = ""
     @State private var notes           = ""
     @State private var selectedWindows: Set<TimeWindow> = []
     
-    private let units = ["mg", "mcg", "g", "mL", "units", "IU", "%", "puff", "pill", "tablet"]
-    private let decimals = [0, 25, 50, 75]
-
     @State private var scannedText: String?
     @State private var scannedRaw      = ""
     @State private var pillAnalysis: PillAnalysis?
@@ -100,7 +95,7 @@ struct AddMedicationView: View {
                 }
 
                 EditorCard(title: "Administration Windows") {
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150))], spacing: 12) {
                         ForEach(store.sortedTimeWindows) { window in
                             TimeWindowBox(window: window, isSelected: selectedWindows.contains(window)) {
                                 toggleWindow(window)
@@ -122,12 +117,26 @@ struct AddMedicationView: View {
                 Button("Cancel") { dismiss() }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Save", action: save)
+                Button("Save") {
+                    if initialOCR != nil || initialPill != nil { reviewScan = true }
+                    else { save() }
+                }
                     .disabled(!isValid)
             }
         }
+        .alert("Verify against the original label", isPresented: $reviewScan) {
+            Button("Keep editing", role: .cancel) {}
+            Button("I verified these details") { save() }
+        } message: {
+            let windows = store.sortedTimeWindows.filter { selectedWindows.contains($0) }.map(\.name)
+            Text([name, labelStrength.isEmpty ? "No strength entered" : labelStrength,
+                  instructions, windows.isEmpty ? "No reminders" : windows.joined(separator: ", ")]
+                  .filter { !$0.isEmpty }.joined(separator: "\n"))
+        }
         .onAppear {
-            print("[DEBUG] AddMedicationView onAppear, initialOCR = \(initialOCR ?? "nil")")
+            guard !didPrefill else { return }
+            didPrefill = true
+
             prefill()
             if let ocr = initialOCR {
                 scannedText = ocr
@@ -141,54 +150,18 @@ struct AddMedicationView: View {
         }
     }
 
-    // MARK: - Boxed dosage entry (replaces the old Integer/Decimal/Unit
-    // Pickers, whose macOS .menu label text was what overflowed the sheet)
-
     private var dosageEditor: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Dosage")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            HStack(spacing: 8) {
-                TextField("0", value: $dosageInteger, format: .number)
-                    .multilineTextAlignment(.center)
-                    .textFieldStyle(.plain)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .frame(width: 64)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.12)))
-                    #if os(iOS)
-                    .keyboardType(.numberPad)
-                    #endif
-
-                Text(".")
-                    .font(.title2.bold())
-
-                HStack(spacing: 6) {
-                    ForEach(decimals, id: \.self) { d in
-                        SelectionChip(title: String(format: "%02d", d), isSelected: dosageDecimal == d) {
-                            dosageDecimal = d
-                        }
-                    }
-                }
-            }
-
-            Text("Unit")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(units, id: \.self) { u in
-                        SelectionChip(title: u, isSelected: dosageUnit == u) { dosageUnit = u }
-                    }
-                }
-            }
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Strength or dosage as printed")
+                .font(.subheadline)
+            TextField("Include the unit", text: $labelStrength)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityLabel("Strength or dosage including the unit")
         }
     }
 
     private var scannedSummaryCard: some View {
-        EditorCard(title: "Scanned Data") {
+        EditorCard(title: "Check the scan", footer: "Recognition can be wrong. Verify the name, strength, instructions and reminder times before saving.") {
             VStack(alignment: .leading, spacing: 8) {
                 if !scannedRaw.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
@@ -198,7 +171,7 @@ struct AddMedicationView: View {
                         Text(scannedRaw)
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            .lineLimit(3)
+                            .textSelection(.enabled)
                     }
                 }
                 if let pa = pillAnalysis {
@@ -234,31 +207,13 @@ struct AddMedicationView: View {
         notes           = m.notes ?? ""
         selectedWindows = Set(m.timeWindowIDs.compactMap { store.timeWindow(byID: $0) })
         
-        // Parse dosage into integer, decimal, and unit
-        let components = m.dosage.components(separatedBy: " ")
-        if components.count >= 2 {
-            let valStr = components[0]
-            let unitStr = components.dropFirst().joined(separator: " ")
-            
-            if let dVal = Double(valStr) {
-                dosageInteger = Int(dVal)
-                let dec = Int((dVal.truncatingRemainder(dividingBy: 1) * 100).rounded())
-                // Snap to nearest allowed decimal
-                dosageDecimal = decimals.min(by: { abs($0 - dec) < abs($1 - dec) }) ?? 0
-            }
-            if units.contains(unitStr) {
-                dosageUnit = unitStr
-            }
-        }
+        labelStrength = m.dosage
     }
 
     private func save() {
         let orderedIDs = store.sortedTimeWindows.filter { selectedWindows.contains($0) }.map(\.id)
-        
-        let val: Double = Double(dosageInteger) + (Double(dosageDecimal) / 100.0)
-        let valStr = dosageDecimal == 0 ? "\(dosageInteger)" : String(format: "%.2f", val)
-        let fullDosage = val == 0 ? "" : "\(valStr) \(dosageUnit)"
-        
+        let fullDosage = labelStrength.trimmingCharacters(in: .whitespacesAndNewlines)
+
         var med = Medication(
             name:         name.trimmingCharacters(in: .whitespaces),
             dosage:       fullDosage,
@@ -280,34 +235,25 @@ struct AddMedicationView: View {
     /// Parse DIN, NDC, dosage, and drug name from OCR output.
     private func applyScannedText() {
         guard let text = scannedText else {
-            print("[DEBUG] scannedText is nil")
             return
         }
         scannedRaw = text
-        print("\n[DEBUG] ========== applyScannedText START ==========")
-        print("[DEBUG] Raw input:\n---\n\(text)\n---")
 
         // Split into lines
         let lines = text.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-        print("[DEBUG] Lines (\(lines.count)):")
-        for (i, l) in lines.enumerated() {
-            print("[DEBUG]   [\(i)] '\(l)'")
-        }
 
         // === DIN ===
         if din.isEmpty,
            let m = text.range(of: #"\b\d{8}\b"#, options: .regularExpression) {
             din = String(text[m])
-            print("[DEBUG] Found DIN: \(din)")
         }
 
         // === NDC ===
         if ndc.isEmpty,
            let m = text.range(of: #"\b(\d{5}-\d{4}-\d{2}|\d{10})\b"#, options: .regularExpression) {
             ndc = String(text[m])
-            print("[DEBUG] Found NDC: \(ndc)")
         }
 
         // === Drug name + dosage ===
@@ -321,26 +267,14 @@ struct AddMedicationView: View {
                 continue
             }
 
-            if line.contains("mg") || line.contains("mcg") || line.contains("meq") {
+            if upper.contains("MG") || upper.contains("MCG") || upper.contains("MEQ") {
                 // Extract dosage number
-                if dosageInteger == 0 && dosageDecimal == 0,
+                if labelStrength.isEmpty,
                    let match = line.range(
                     of: #"\b(\d+\.?\d*)\s*(mg|mcg|mL|g|meq|units?|IU|%)"#,
                     options: [.regularExpression, .caseInsensitive]
                    ) {
-                    let found = String(line[match])
-                    let valStr = found.prefix { "0123456789.".contains($0) }
-                    if let dVal = Double(valStr) {
-                        dosageInteger = Int(dVal)
-                        let dec = Int((dVal.truncatingRemainder(dividingBy: 1) * 100).rounded())
-                        dosageDecimal = decimals.min(by: { abs($0 - dec) < abs($1 - dec) }) ?? 0
-                        print("[DEBUG] dosage = \(dosageInteger).\(dosageDecimal)")
-                    }
-                    let unitStr = found.drop { "0123456789. ".contains($0) }.lowercased()
-                    if let u = units.first(where: { $0.lowercased() == unitStr }) {
-                        dosageUnit = u
-                        print("[DEBUG] unit = \(dosageUnit)")
-                    }
+                    labelStrength = String(line[match])
                 }
 
                 // Extract drug name: everything before the FIRST dosage number
@@ -359,14 +293,11 @@ struct AddMedicationView: View {
                         options: .regularExpression
                     ).trimmingCharacters(in: .whitespaces)
 
-                    print("[DEBUG] drugPart = '\(drugPart)'")
-
                     if drugPart.count >= 3 {
                         let words = drugPart.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
                         name = words.map { word in
                             word.prefix(1).uppercased() + word.dropFirst().lowercased()
                         }.joined(separator: " ")
-                        print("[DEBUG] name = '\(name)'")
                     }
                 }
 
@@ -383,7 +314,6 @@ struct AddMedicationView: View {
                         if !after.isEmpty {
                             after = fixOCRSpellingErrors(after)
                             instructions = after
-                            print("[DEBUG] instructions = '\(instructions)'")
                         }
                     }
                 }
@@ -391,7 +321,6 @@ struct AddMedicationView: View {
                 // === Time windows ===
                 if selectedWindows.isEmpty {
                     selectedWindows = determineTimeWindows(from: text)
-                    print("[DEBUG] time windows = \(selectedWindows.map(\.name))")
                 }
 
                 // Got what we need from the drug line, stop
@@ -409,15 +338,11 @@ struct AddMedicationView: View {
                     // Skip the drug+dosage line (already processed)
                     if line.contains("mg") || line.contains("mcg") { continue }
                     instructions = fixOCRSpellingErrors(line)
-                    print("[DEBUG] instructions (from other line) = '\(instructions)'")
+
                     break
                 }
             }
         }
-
-        print("[DEBUG] ========== applyScannedText END ==========")
-        print("[DEBUG] Results: name='\(name)', dosage=\(dosageInteger).\(dosageDecimal) \(dosageUnit), instr='\(instructions)', windows=\(selectedWindows.map(\.name))")
-        print("================================================\n")
     }
 
     /// Determine time windows based on timing keywords in OCR text
@@ -544,82 +469,6 @@ struct AddMedicationView: View {
             applyScannedText()
         }
     }
-
-    /// Parse OCR text using the rule-based parser with automatic LLM fallback.
-    /// If the parser produces low-confidence results and OpenAI is configured,
-    /// the LLM is called to refine the extraction.
-    @MainActor
-    private func applyScannedTextWithLLM() async {
-        guard let text = scannedText else { return }
-
-        // Run the rule-based parser with LLM fallback
-        let parser = MedicationTextParser.shared
-        let parsed = await parser.parseWithLLMFallback(text)
-
-        // Apply extracted fields to form (only if fields are currently empty)
-        await MainActor.run {
-            // Update scanned label data to show LLM-cleaned version
-            if !parsed.drugName.isNilOrEmpty || !parsed.strength.isNilOrEmpty {
-                var cleanLabel = ""
-                if let dn = parsed.drugName { cleanLabel += dn + " " }
-                if let st = parsed.strength { cleanLabel += st + " " }
-                if let ins = parsed.instructions { cleanLabel += ins + " " }
-                if let d = parsed.din { cleanLabel += "DIN: " + d + " " }
-                if let n = parsed.ndc { cleanLabel += "NDC: " + n }
-                scannedRaw = cleanLabel.trimmingCharacters(in: .whitespaces)
-                print("[LLM-OCR] Cleaned label text: \(scannedRaw)")
-            }
-
-            if name.isEmpty, let drugName = parsed.drugName {
-                name = drugName
-                print("[LLM-OCR] Set name from LLM: \(name)")
-            }
-            if din.isEmpty, let dinVal = parsed.din {
-                din = dinVal
-            }
-            if ndc.isEmpty, let ndcVal = parsed.ndc {
-                ndc = ndcVal
-            }
-            if instructions.isEmpty, let instr = parsed.instructions {
-                instructions = instr
-                print("[LLM-OCR] Set instructions from LLM: \(instructions)")
-            }
-
-            // Parse dosage if not already set
-            if dosageInteger == 0, let strength = parsed.strength {
-                parseDosageFromStrength(strength)
-            }
-
-            // Apply suggested time windows
-            if selectedWindows.isEmpty && !parsed.suggestedTimeWindows.isEmpty {
-                for windowName in parsed.suggestedTimeWindows {
-                    if let window = store.timeWindows.first(where: { $0.name == windowName }) {
-                        selectedWindows.insert(window)
-                    }
-                }
-            }
-
-            print("[LLM-OCR] Final: name=\(name), dosage=\(dosageInteger).\(dosageDecimal) \(dosageUnit), instr='\(instructions)', confidence=\(parsed.confidenceScore)")
-        }
-    }
-
-    /// Parse a dosage string like "500mg" or "0.25mcg" into integer, decimal, and unit components.
-    private func parseDosageFromStrength(_ strength: String) {
-        let pattern = #"(\d+\.?\d*)\s*(mg|mcg|mL|g|meq|units?|IU|%)"#
-        if let match = strength.range(of: pattern, options: [.regularExpression, .caseInsensitive]) {
-            let found = String(strength[match])
-            let valStr = found.prefix { "0123456789.".contains($0) }
-            if let dVal = Double(valStr) {
-                dosageInteger = Int(dVal)
-                let dec = Int((dVal.truncatingRemainder(dividingBy: 1) * 100).rounded())
-                dosageDecimal = decimals.min(by: { abs($0 - dec) < abs($1 - dec) }) ?? 0
-                let unitStr = found.drop { "0123456789. ".contains($0) }.lowercased()
-                if let u = units.first(where: { $0.lowercased() == unitStr }) {
-                    dosageUnit = u
-                }
-            }
-        }
-    }
 }
 
 // MARK: - Boxed editor building blocks
@@ -645,25 +494,6 @@ private struct EditorCard<Content: View>: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 14).fill(Color.secondary.opacity(0.08)))
-    }
-}
-
-/// A single tappable choice — used for the dosage decimal/unit picks.
-private struct SelectionChip: View {
-    let title: String
-    let isSelected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(Capsule().fill(isSelected ? Color.accentColor : Color.secondary.opacity(0.12)))
-                .foregroundStyle(isSelected ? Color.white : Color.primary)
-        }
-        .buttonStyle(.plain)
     }
 }
 
