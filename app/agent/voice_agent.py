@@ -48,7 +48,7 @@ from livekit.agents import (
 )
 
 import config
-from safety import decide, is_distress
+from safety import decide
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(_REPO_ROOT / ".env")
@@ -62,7 +62,7 @@ _LATENCY_BUDGET_MS = 400.0
 
 _BACKEND_API = (os.getenv("ALI_BACKEND_URL") or "http://127.0.0.1:8801").rstrip("/")
 
-VOICE_PROMPT_VERSION = "ali-2"
+VOICE_PROMPT_VERSION = "ali-3"
 ALI_INSTRUCTIONS = (
     "You are ALI, a warm, friendly voice companion. Use the speaker's language and short sentences. "
     "Never diagnose, recommend doses, advise treatment, or tell anyone to take another dose. "
@@ -173,12 +173,14 @@ class ALIMedicationAgent(Agent):
         super().__init__(instructions=ALI_INSTRUCTIONS + addendum)
         self._duty = None
         self._evidence = None
+        self._clarified_duty = None
 
     async def on_user_turn_completed(self, turn_ctx, new_message):
         # LiveKit supplies the completed turn. Tool arguments cannot create evidence.
         text = (new_message.text_content or "").strip()
         self._evidence = None
-        if is_distress(text):
+        state, _, abstained = decide(text)
+        if state == "Distress":
             self._duty = None
             try:
                 self.session.say("Please seek immediate help from a person nearby or local emergency services.",
@@ -192,6 +194,21 @@ class ALIMedicationAgent(Agent):
             self._duty = None
             self.session.say("Please ask your pharmacist or clinician about that. I can only help with reminders.",
                              add_to_chat_ctx=True)
+            raise StopResponse()
+        # An unrecognized answer cannot become evidence through a tool call.
+        # Offer one follow-up without extending the original duty's lifetime.
+        # Leave schedule/history questions available to the read-only tools.
+        if (text and abstained and self._duty and time.monotonic() - self._duty[1] <= 90
+                and not re.search(r"\b(?:schedule|history|record|calendar|reminders?)\b", text, re.I)):
+            # Two lookups for the same ID can share a coarse monotonic tick.
+            if self._clarified_duty is self._duty:
+                self._duty = None
+                prompt = "I couldn't confirm this dose. Please check the app or ask someone nearby for help."
+            else:
+                self._clarified_duty = self._duty
+                prompt = ("I didn't understand. If you need urgent help, say 'help'. "
+                          "Otherwise, please tell me what happened with this dose.")
+            self.session.say(prompt, add_to_chat_ctx=True)
             raise StopResponse()
         if text and len(text) <= 2000:
             self._evidence = (text, time.monotonic(), self._duty)

@@ -4,6 +4,8 @@
 !backend/uv.lock
 !backend/config.py
 !backend/safety.py
+!backend/risk_model.py
+!backend/risk_model.json
 !agent/
 !agent/voice_agent.py
 !agent/Dockerfile

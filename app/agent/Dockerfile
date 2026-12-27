@@ -7,7 +7,7 @@ RUN pip install --no-cache-dir uv==0.11.33
 COPY backend/pyproject.toml backend/uv.lock ./
 RUN uv sync --locked --no-dev --extra agent
 
-COPY backend/config.py backend/safety.py ./
+COPY backend/config.py backend/safety.py backend/risk_model.py backend/risk_model.json ./
 COPY agent/voice_agent.py /app/agent/voice_agent.py
 
 # Root config.json is mounted at runtime (see docker-compose)

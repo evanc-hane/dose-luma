@@ -330,6 +330,23 @@ class Storage(unittest.TestCase):
         asyncio.run(instance._fire("a", "Demo", "23:59"))
         dispatch.assert_awaited_once()
 
+    def test_model_distress_override_bypasses_provider_and_dose_write(self):
+        with patch.object(intent, "classify_llm", side_effect=AssertionError):
+            response = self.client.post(
+                "/api/intent/classify",
+                headers=self.h,
+                json={
+                    "transcript": "My hands are shaking uncontrollably",
+                    "medication_id": "a",
+                    "use_llm": True,
+                },
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["method"], "tfidf_risk")
+        self.assertEqual(response.json()["applied"]["alert"]["priority"], "critical")
+        self.assertEqual(self.count("caregiver_alerts"), 1)
+        self.assertEqual(self.count("adherence_taken"), 0)
+
     def test_help_button_works_without_medication_or_voice(self):
         reminders.save_reminders({"medications": []})
         with patch.object(intent, "classify_llm") as llm:

@@ -1,0 +1,71 @@
+target	family	transcript
+1	tunnel	My vision just went dark
+1	tunnel	I'm seeing blurry shapes all of a sudden
+1	tremor	My hands won't stop shaking
+1	tremor	I feel shaky all over and really weak
+1	breath-noise	I started wheezing after that pill
+1	breath-noise	My breathing is tight and noisy
+1	pulse	I feel ill and my pulse is pounding
+1	pulse	My heart is thumping like crazy
+1	reaction-mouth	My tongue feels huge and my mouth is swelling
+1	reaction-mouth	My mouth is all swollen
+1	fall-outside	I've tumbled down the front steps
+1	fall-outside	I tripped in the yard and can't stand
+1	peril	I am in danger
+1	peril	There's a fire in my apartment
+1	transport	Send a medic to my address
+1	transport	Please call an ambulance for me
+1	loss-of-control	My legs are buckling under me
+1	loss-of-control	Suddenly I cannot walk properly
+1	urgent-company	I am terrified can you come right now
+1	urgent-company	Please get someone over here I feel very ill
+1	stomach	I took that and now I'm being violently sick
+1	stomach	I can't quit throwing up my food
+1	blood-loss	I'm losing a lot of blood
+1	blood-loss	My nose won't stop bleeding
+1	severe	My side is aching unbearably
+1	severe	Something burst in my head
+1	excess	I've taken an extra dose
+1	excess	I had both doses together accidentally
+1	face	One side of my face feels numb
+1	face	My smile looks crooked and I can't talk
+0	routine-pulse	I wrote down my pulse
+0	routine-pulse	This is my heart medication
+0	sport	My head is in the game
+0	sport	I walk most days
+0	decline-now	You can't make me swallow that medicine
+0	decline-now	I will not have that capsule
+0	tv-news	What did the news say
+0	tv-news	Is there a storm coming
+0	line	I can barely hear you
+0	line	Your voice keeps fading out
+0	delayed-meal	I'm still cooking dinner
+0	delayed-meal	I'll swallow my pills after my snack
+0	typo	I tuk a train
+0	typo	Meds uh mmm
+0	floor-clean	I have to sweep the floor
+0	floor-clean	I slipped my coat on
+0	illness-hypothesis	What if this makes me sick
+0	illness-hypothesis	Can this tablet cause swelling
+0	completed-snack	I took my tablet along with a snack
+0	completed-snack	I just swallowed the pill with yogurt
+0	paper	The prescription is blurry
+0	paper	Can you send the instructions
+0	object-absence	I can't see my bottle
+0	object-absence	Where is the cap
+0	tired	I'm about to sleep
+0	tired	I'm very tired after work
+0	review	I need someone to explain the schedule
+0	review	Call me at my usual time
+0	family-story	My brother is a paramedic
+0	family-story	My sister works at a hospital
+0	email	I keep getting junk mail
+0	email	I accidentally opened my email
+0	denial	I didn't swallow any pills yet
+0	denial	Not a single one today
+0	pause	Hold off for now
+0	pause	Let me grab a chair first
+0	repeat-question	Was it one tablet or two
+0	repeat-question	Have I had this already
+0	change-topic	What's on my calendar
+0	change-topic	Turn down the radio

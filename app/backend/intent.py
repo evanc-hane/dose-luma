@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Any
 
 import config
+import risk_model
 from safety import INTENT_STATES, POLICY_VERSION, IntentState, decide
 
 logger = logging.getLogger(__name__)
@@ -33,13 +34,15 @@ _CLASSIFY_SYSTEM = (
 
 def classify_heuristic(transcript: str) -> dict[str, Any]:
     state, reason, abstained = decide(transcript)
+    rescued = reason == "distress_margin"
     return dict(
         state=state,
         rationale=reason,
-        method="heuristic",
+        method="tfidf_risk" if rescued else "heuristic",
+        risk_version=risk_model.VERSION if risk_model.MODEL else None,
         abstained=abstained,
         confidence=0.0 if abstained else 1.0,
-        confidence_kind="rule_match",
+        confidence_kind="threshold_passed" if rescued else "rule_match",
         fallback=False,
         policy_version=POLICY_VERSION,
     )
@@ -185,6 +188,7 @@ async def infer(transcript: str, *, use_llm: bool) -> dict:
             {
                 "event": "intent",
                 "prompt": PROMPT_VERSION,
+                "risk_model": risk_model.VERSION if risk_model.MODEL else None,
                 "policy": POLICY_VERSION,
                 "latency_ms": round((time.perf_counter() - started) * 1000, 2),
                 **{k: result.get(k) for k in ("method", "fallback", "fallback_reason", "abstained")},

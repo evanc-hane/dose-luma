@@ -1,5 +1,6 @@
 **
 !*.py
+!risk_model.json
 !pyproject.toml
 !uv.lock
 !routes/

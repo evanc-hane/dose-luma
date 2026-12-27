@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import intent
+import safety
 from benchmark.legacy import classify_heuristic as legacy
 from safety import normalize
 
@@ -92,6 +93,8 @@ def summarize(rows):
         "macro_f1": statistics.mean(v["f1"] for v in details.values()),
         "weighted_f1": sum(v["support"] * v["f1"] for v in details.values()) / n,
         "distress_recall": details["Distress"]["recall"],
+        "taken_recall": details["Taken"]["recall"],
+        "distress_precision": details["Distress"]["precision"],
         "false_taken": false_taken,
         "non_taken": negatives,
         "false_taken_rate": false_taken / negatives if negatives else None,
@@ -121,6 +124,7 @@ def evaluate(rows, predict):
                 "predicted": result["state"],
                 "abstained": result.get("abstained", False),
                 "fallback": result.get("fallback", False),
+                "reason": result.get("rationale"),
                 "ms": ms,
             }
         )
@@ -155,9 +159,18 @@ def train(train_rows, dev_rows):
     }
 
 
+def policy_result(decision):
+    state, reason, abstained = decision
+    return dict(state=state, rationale=reason, abstained=abstained)
+
+
 def run(include_llm=False, model=None, with_ml=True):
     datasets, hashes = load_splits()
-    methods = {"Legacy rules": legacy, "Guarded rules": intent.classify_heuristic}
+    methods = {
+        "Legacy rules": legacy,
+        "Guarded rules": lambda text: policy_result(safety.rules(text)),
+        "Local cascade": intent.classify_heuristic,
+    }
     metadata = {
         "data_sha256": hashes,
         "python": platform.python_version(),
@@ -189,7 +202,7 @@ def run(include_llm=False, model=None, with_ml=True):
 
 def check_gates(result):
     for name, models in result["reports"].items():
-        for method in ("Guarded rules", "Hybrid (outage)"):
+        for method in ("Guarded rules", "Local cascade", "Hybrid (outage)"):
             m = models[method]
             if (
                 m["distress_recall"] < 0.9
@@ -257,7 +270,7 @@ def render(result, directory):
 
 def chart(path, reports):
     metrics = [
-        ("macro_f1", "Macro F1", "#00766c"),
+        ("taken_recall", "Taken recall", "#00766c"),
         ("distress_recall", "Distress recall", "#2857a5"),
         ("false_taken_rate", "False Taken ↓", "#b84229"),
         ("coverage", "Coverage", "#6553ad"),
