@@ -1,104 +1,92 @@
 # DoseLuma architecture
 
-## Design goals
+The [system diagram](../README.md#system-architecture) shows the deployment topology. The backend is a single FastAPI process with APScheduler, an in-process WebSocket bus and SQLite. The worker runs separately. One scheduled profile owns the voice room, notes and daily adherence ledger.
 
-DoseLuma separates privacy-sensitive edge processing from stateful backend and model-provider concerns:
-
-1. Keep medication images and first-pass OCR on the iPhone.
-2. Make the voice pipeline replaceable at the STT, LLM, and TTS boundaries.
-3. Preserve a deterministic fallback when model inference is unavailable.
-4. Persist safety-relevant state so process restarts do not reset cooldowns or adherence history.
-5. Expose health and timing signals that can be monitored in deployment.
-
-## Components
-
-### Apple clients
-
-- **iOS:** SwiftUI application for onboarding, schedules, medication scanning, adherence history, caregiver views, and voice sessions.
-- **watchOS:** low-friction dose confirmation and vitals collection through the paired iPhone.
-- **macOS:** local coordinator interface for a home-care deployment.
-
-Apple Vision and VisionKit perform text recognition and barcode extraction on-device. HealthKit access is permission-gated by iOS. The current pill-analysis path uses explainable shape and colour heuristics rather than claiming a trained image classifier.
-
-### FastAPI service
-
-The Python service provides:
-
-- medication schedule and adherence APIs;
-- mobile snapshot synchronization;
-- LiveKit token issuance and agent dispatch;
-- real-time state updates over WebSocket;
-- intent classification with model fallback;
-- caregiver alerts and escalation hooks;
-- health and scheduler-event endpoints.
-
-SQLite stores local application state. Tests patch the database path to temporary files so regression runs do not modify developer data.
-
-### Voice-agent pipeline
-
-The LiveKit worker composes:
-
-```text
-audio -> VAD -> STT -> LLM/tool call -> TTS -> audio
-```
-
-Provider factories read non-secret routing from `config.json`; credentials are injected through environment variables. Pipeline callbacks record end-of-utterance, STT, LLM time-to-first-token, TTS time-to-first-byte, and approximate end-to-end latency.
-
-### Deployment topology
-
-Docker Compose starts:
-
-- LiveKit for WebRTC signaling and media;
-- FastAPI for application state and model-backed APIs;
-- the voice-agent worker;
-- an optional local OpenAI-compatible speech service.
-
-The default configuration can use cloud inference. The speech container is available under the `local-speech` profile for offline experimentation.
-
-## Medication check-in sequence
+## Voice processing
 
 ```mermaid
 sequenceDiagram
-    participant S as Scheduler
-    participant API as FastAPI
-    participant LK as LiveKit
-    participant A as Voice Agent
-    participant U as Patient
+    participant P as Patient
+    participant A as LiveKit agent
+    participant B as FastAPI
+    participant D as SQLite
     participant C as Caregiver
-
-    S->>API: Scheduled dose becomes due
-    API->>LK: Dispatch agent with context
-    LK->>A: Join medication room
-    A->>U: Spoken check-in
-    U->>A: Spoken response
-    A->>A: STT and intent inference
-    A->>API: Record adherence state
-    alt Taken
-        API-->>U: Confirmation
-    else Refused, Confused, Distress, or NoResponse
-        API->>C: Alert or escalation event
+    A->>B: Authenticated duty lookup
+    B-->>A: Medication ID and scheduled time
+    A->>P: Ask about this dose
+    P->>A: Completed STT turn
+    alt Local rules or distress model flag danger
+        A->>P: Fixed request for human help
+        A->>B: Report distress without waiting for model choice
+    else Advice request matched by guard
+        A->>P: Refer to a clinician or pharmacist
+    else Unclear answer during an active check-in
+        A->>P: Offer a help cue and request one clarification
+    else Medication response
+        A->>A: Match tool text to latest turn and prior duty
+        alt Missing, expired or conflicting evidence
+            A->>P: Ask for clarification
+        else Valid response
+            A->>B: Report state, exact words, medication and retry ID
+        end
+    else Repeated unanswered nudges
+        A->>B: Watchdog reports NoResponse
+    end
+    opt Report received
+        B->>B: Validate worker and recheck transcript
+        B->>D: Commit decision, audit and retry receipt
+        B-->>A: Return committed action
+        B-->>C: Authorized state update and optional notification
     end
 ```
 
-## Failure handling
+A report consumes one completed turn. A first unrecognized reply can prompt a clarification without creating evidence. A second ambiguous reply ends that check-in. The follow-up preserves the original lookup deadline. Schedule and history requests can still reach the read-only tools. The tool must quote that turn exactly, within 30 seconds. Its prior medication context expires after 90 seconds. Interruptions, unknown IDs and mismatches require a new check-in. A model-generated sentence cannot stand in for recognized user speech. A transcription error can still change the apparent meaning.
 
-| Failure | Current behaviour |
-| --- | --- |
-| LLM endpoint unavailable or invalid output | Fall back to deterministic lexical inference |
-| Repeat agent dispatch | SQLite-backed room cooldown suppresses duplicate joins |
-| Duplicate dose confirmation | Guard and escalate a possible duplicate-dose event |
-| Patient silence | Watchdog retries with alternate phrasing, then records `NoResponse` |
-| Optional SMS/voice credentials absent | Safe no-op while in-app and webhook paths remain available |
-| Backend restart | Schedules and dispatch timestamps are reconstructed from persisted state |
+The worker disables speculative generation before the turn hook. It answers recognized danger and selected medication-advice requests with fixed speech. Prompt constraints cover other turns and cannot guarantee all model outputs. Voice schedule edits require review in the app. Persistent notes are disabled by default. The worker retries a transient report failure once with the same key. Silence during a connected call and failure to join a room are distinct conditions.
 
-## Security and privacy boundaries
+## Optional classifier and degradation
 
-- Secrets are read from `.env` and are excluded from Git.
-- `config.json` contains provider routing and model IDs only.
-- Medication images are processed on-device in the current implementation.
-- Development credentials in Docker Compose are local-only and must be replaced for any shared deployment.
-- The prototype does not provide diagnosis, dosage advice, or emergency services.
+```mermaid
+flowchart TD
+    T[Transcript] --> D{Danger detected?}
+    D -->|Yes| E[Critical alert]
+    D -->|No| R[Independent rule decision]
+    R --> G{Eligible for distress check?}
+    G -->|No| L{Remote model enabled?}
+    G -->|Yes| S{Evidence and local margin pass?}
+    S -->|Yes| E
+    S -->|No or scorer unavailable| L
+    L -->|No| P[Review evidence]
+    L -->|Yes| V{Valid response within budget?}
+    V -->|Failure or low score| F[Use local policy and log fallback]
+    F --> P
+    V -->|Valid| H{Model suggests distress?}
+    H -->|Yes| E
+    H -->|No| A{Disagrees with completion?}
+    A -->|Yes| Q[Clarify without dose write]
+    A -->|No| P
+    P -->|Unclear or unresolved ID| Q
+    P -->|Explicit completion| W[Atomic daily lock or duplicate alert]
+    P -->|Other supported intent| C[Caregiver event]
+```
 
-## Production gaps
+[Policy 3.0](ROUND2.md) ships the same small JSON artifact to the API and voice worker. A checksum mismatch or missing artifact disables the statistical override and emits a warning. A full completion match, an explicit symptom denial or an existing danger decision bypasses this override. A local distress flag bypasses the remote classifier. The artifact contains coefficients and IDF weights. Serving uses the Python standard library.
 
-The current project is a portfolio prototype, not a regulated deployment. A production path would require authenticated identities, TLS, encrypted storage, consent and retention controls, audit review, clinical validation, threat modelling, infrastructure-as-code, and service/model observability.
+`POST /api/intent/classify` and `POST /api/adherence/report` share `safety.py`. The latter trusts only the authenticated worker and re-evaluates its supplied transcript. No second provider pass is needed. `POST /api/adherence/{id}/taken` is a separate authenticated manual action. A manual mobile confirmation includes its day and scheduled window. Spoken morning and evening claims are checked against the schedule before committing. The authenticated help button calls `POST /api/alerts/help` and works independently of speech providers.
+
+## Storage and event delivery
+
+- A write transaction uses `BEGIN IMMEDIATE`, a five-second SQLite busy timeout, and a unique daily medication key. A retry receipt stores a request digest and response. Identical keyed submissions replay for 24 hours. Reusing a key with different input returns 409. Receipts are pruned on subsequent keyed requests.
+- A separate unkeyed confirmation of a locked dose raises a possible duplicate alert on the inference paths. A second manual action returns 409. A late confirmation dismisses its missed alert in the same transaction.
+- Notifications run after commit. SMS, calls and webhooks are optional. An in-app alert is evidence of persistence only. Provider delivery is best effort. Acknowledgement stops pending escalation checks. Timers and outbound delivery lack a durable outbox.
+- The watcher checks for missed events every 30 seconds. Scheduled dispatch skips locked doses. An in-process lock and persisted room cooldown suppress duplicate dispatch. Startup rebuilds future jobs. There is no general catch-up queue for a long outage.
+- The state bus serializes snapshots and broadcasts, bounds send time per client, and removes failed connections. Reconnecting clients receive a full snapshot. A disconnected client can miss transient check-in invitations.
+- `GET /api/health` checks liveness. `GET /api/ready` checks the migration table and scheduler. Neither probes a paid provider. JSON inference logs contain duration, method, prompt, fallback and abstention metadata. Worker timing is an estimate from correlated segments, not measured microphone-to-playback latency.
+
+## Access and data boundaries
+
+The first patient or dual-role account on a fresh instance owns its voice schedule. Other profiles cannot view this schedule by registering as a caregiver. The patient authorizes a caregiver ID in Profile. The API checks that relationship for roster, history, state and alerts. Revocation closes active caregiver sockets. Name-only re-entry is disabled. Existing sessions can set a password. Current tokens are long-lived and shared across a profile's devices.
+
+Mobile snapshots are per profile. Versioned clients supply a revision, receive 409 on a stale conflicting write and can explicitly restore the server copy. Legacy uploads without a revision retain last-write-wins behavior. The bridge tracks the first mapped window per app medication. It updates only rows it owns. An explicit phone or watch action queues a same-day confirmation. Server confirmations project onto matching app windows. A snapshot alone cannot manufacture a server dose. Manual server reminders, multiple daily windows and time-zone differences still require review.
+
+The active scan flow stays on device until reviewed fields are synced. The scan analytics request omits recognized text and pill features. Cloud voice providers can receive audio and transcripts. The optional classifier receives text. The local intent log omits raw speech and model rationale text. SQLite still contains identifying records, bearer tokens, optional notes, receipts and alerts. Protect the host, network and backups. Existing rows written by earlier versions are unchanged.

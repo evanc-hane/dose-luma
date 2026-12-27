@@ -1,4 +1,6 @@
-# Intent evaluation
+# First intent evaluation
+
+This page archives policy 2.1. See [the second experiment](ROUND2.md) for the current policy, its independent evaluation protocol and outstanding release blockers. The original final split now serves as regression data.
 
 [Full report](results/REPORT.md) · [JSON predictions and configuration](results/metrics.json) · [First pass before the ASR fix](results/first_pass.json)
 
@@ -62,7 +64,7 @@ The historical `Taken` recall fell to 8/20. Phrases such as “Yes I did” lack
 
 ## Reproduction
 
-From `app/backend`, run `uv sync --locked --group eval` and then
+The general harness now uses the current policy. To replay the frozen 2.1 decision path, use [the paired harness](ROUND2.md#reproduction). For the current five-class baselines, from `app/backend` run `uv sync --locked --group eval` and then
 
 ```bash
 uv run --locked --group eval python -m benchmark.intent --output ../../tmp/eval/metrics.json --report-dir ../../tmp/eval
