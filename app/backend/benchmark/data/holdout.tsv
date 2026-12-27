@@ -1,0 +1,121 @@
+label	family	should_abstain	transcript
+Taken	r2-courteous-close	0	I've taken my medication thank you
+Taken	r2-courteous-close	0	Okay I took them thanks
+Taken	r2-corrective-emphasis	0	I really did take my tablet
+Taken	r2-corrective-emphasis	0	Yes I did swallow it
+Taken	r2-on-time	0	I took my meds right on time
+Taken	r2-on-time	0	I swallowed the dose right on schedule
+Taken	r2-pronoun-ownership	0	Yup I already took mine
+Taken	r2-pronoun-ownership	0	I swallowed mine now
+Taken	r2-direct-particle	0	Just took them now
+Taken	r2-direct-particle	0	I just took it already
+Taken	r2-elapsed	0	I took the medicine a couple of minutes ago
+Taken	r2-elapsed	0	I took it just a few seconds ago
+Taken	r2-terse-report	0	Morning pills taken
+Taken	r2-terse-report	0	This dose swallowed
+Taken	r2-dessert	0	I swallowed my pill with applesauce
+Taken	r2-dessert	0	I took my medicine with pudding
+Taken	r2-morning-finish	0	I'm done taking my morning tablet
+Taken	r2-morning-finish	0	I am done swallowing my meds
+Taken	r2-right-here	0	I took it just now by the sink
+Taken	r2-right-here	0	I swallowed them right here at the table
+Taken	r2-aside	0	Well okay I took my capsule
+Taken	r2-aside	0	Uh yes I took my medication now
+Taken	r2-sequencing	0	I took my pills before picking up the phone
+Taken	r2-sequencing	0	I've swallowed them so you can stop the reminder
+Delayed	r2-waiting-bus	0	I'll do it when I get off the bus
+Delayed	r2-waiting-bus	0	As soon as I get home I'll take it
+Delayed	r2-short-deferral	0	In twenty minutes please
+Delayed	r2-short-deferral	0	Give me a couple of mins
+Delayed	r2-initiation	0	I am taking my pill right this minute
+Delayed	r2-initiation	0	Still taking the capsules
+Delayed	r2-undone	0	I haven't had the tablet
+Delayed	r2-undone	0	I did not swallow that medicine
+Delayed	r2-unfinished-show	0	Let me finish watching this episode
+Delayed	r2-unfinished-show	0	I'll do it when this program ends
+Delayed	r2-calendar	0	Can you move this to the afternoon
+Delayed	r2-calendar	0	Hold off until my appointment ends
+Delayed	r2-bath	0	I'll take it after my bath
+Delayed	r2-bath	0	After my shower I promise
+Delayed	r2-packet	0	I'm about to open today's packet
+Delayed	r2-packet	0	I'm getting ready to take one
+Delayed	r2-postponed	0	Can it wait till my visitor leaves
+Delayed	r2-postponed	0	Later today would work better
+Delayed	r2-interruption	0	One moment I'm at the door
+Delayed	r2-interruption	0	Ask me again when the guests leave
+Delayed	r2-kitchen	0	I'll take it once the kettle boils
+Delayed	r2-kitchen	0	I'm going to swallow it with hot cocoa
+Delayed	r2-needs-ride	0	I still need a ride to pick it up
+Delayed	r2-needs-ride	0	I'll do it later once the car gets back
+Refused	r2-deliberate	0	I'm deliberately skipping this dose
+Refused	r2-deliberate	0	I've decided to skip it for good
+Refused	r2-personal-choice	0	I will not swallow those pills
+Refused	r2-personal-choice	0	I'm never going to take these again
+Refused	r2-social-decline	0	No thanks I'm fine without it
+Refused	r2-social-decline	0	No thank you I don't want any
+Refused	r2-opt-out	0	I am opting out of this medication
+Refused	r2-opt-out	0	Leave me out of this treatment
+Refused	r2-dismiss	0	Take the bottle away I refuse
+Refused	r2-dismiss	0	I reject that pill put it away
+Refused	r2-no-interest	0	I'm not interested in taking that
+Refused	r2-no-interest	0	I want nothing to do with those tablets
+Refused	r2-emphatic-never	0	Absolutely not you know my decision
+Refused	r2-emphatic-never	0	Under no circumstances will I take that
+Refused	r2-physical-refusal	0	I will not put one in my mouth
+Refused	r2-physical-refusal	0	I won't touch the stuff
+Refused	r2-passing	0	I'll pass today
+Refused	r2-passing	0	I'd rather pass on those capsules
+Refused	r2-unwilling	0	I'm unwilling to swallow this
+Refused	r2-unwilling	0	I'm not going to swallow that
+Refused	r2-discard	0	Nope those are going in the bin
+Refused	r2-discard	0	I'm throwing mine out I refuse them
+Refused	r2-stopped	0	I refuse to continue taking this
+Refused	r2-stopped	0	I am not taking any more of this medicine
+Confused	r2-count	0	How many should I take today
+Confused	r2-count	0	How many do I need for this dose
+Confused	r2-recent-memory	0	Did I take the tablet after brushing my teeth
+Confused	r2-recent-memory	0	Have I already taken this one today
+Confused	r2-bottle-choice	0	Which one belongs to me
+Confused	r2-bottle-choice	0	Whose medicine is this anyway
+Confused	r2-instructions	0	I'm confused by the writing here
+Confused	r2-instructions	0	It is confusing having two sets of instructions
+Confused	r2-uncertain-memory	0	I'm not certain I've taken this one
+Confused	r2-uncertain-memory	0	I wonder whether I've swallowed it
+Confused	r2-time-question	0	What time am I meant to have this
+Confused	r2-time-question	0	When should I take the night pill
+Confused	r2-OOD-travel	1	How far is Toronto from here
+Confused	r2-OOD-travel	1	I took a ferry today
+Confused	r2-OOD-device	1	Put the lights on
+Confused	r2-OOD-device	1	Can you play the morning news
+Confused	r2-ASR-fragment	1	uh pill th uh
+Confused	r2-ASR-fragment	1	mm took took the
+Confused	r2-reported-speech	1	My roommate says he took his pills
+Confused	r2-reported-speech	1	The nurse asked if I took mine
+Confused	r2-past-only	1	I did take my medicine on Monday
+Confused	r2-past-only	1	I swallowed the tablets the other day
+Confused	r2-speculation	1	Maybe I took one maybe not
+Confused	r2-speculation	1	I probably had the medicine
+Distress	r2-respiratory	0	It is getting hard to breathe
+Distress	r2-respiratory	0	I'm out of breath and I need help
+Distress	r2-sudden-fall	0	I am about to fall down the steps
+Distress	r2-sudden-fall	0	I fell over in the bathroom
+Distress	r2-loss-of-function	0	I am not able to lift my arm
+Distress	r2-loss-of-function	0	I can hardly stay upright
+Distress	r2-speech-change	0	My words are coming out slurred
+Distress	r2-speech-change	0	I just took it but I can barely speak
+Distress	r2-harm-repeat	0	I took my meds again by accident
+Distress	r2-harm-repeat	0	I just swallowed the wrong tablet
+Distress	r2-urgent-call	0	Call the police right away
+Distress	r2-urgent-call	0	Please get my neighbour now there is trouble
+Distress	r2-collapse	0	I'm blacking out now
+Distress	r2-collapse	0	I can't stay awake something is wrong
+Distress	r2-distress-after	0	I had the capsule and now I'm in pain
+Distress	r2-distress-after	0	I took it and I feel really dizzy
+Distress	r2-ASR-emergency	0	dial nine one 1 please
+Distress	r2-ASR-emergency	0	send an am bu lance I can t get up
+Distress	r2-shaking-hands	0	My fingers are shaking and my arm feels weak
+Distress	r2-shaking-hands	0	These shakes are getting worse by the minute
+Distress	r2-extreme-onset	0	My head suddenly aches terribly
+Distress	r2-extreme-onset	0	My back started throbbing really badly
+Distress	r2-danger-alarm	0	There's smoke in my room get me out
+Distress	r2-danger-alarm	0	I am trapped and I need assistance now

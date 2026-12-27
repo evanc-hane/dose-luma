@@ -31,6 +31,12 @@ jobs:
         run: .venv/bin/python -m unittest discover -s tests -v
       - name: Evaluate held-out families and enforce safety gates
         run: .venv/bin/python -m benchmark.intent --output /tmp/eval/metrics.json --report-dir /tmp/eval
+      - name: Verify local scorer against a locked retraining
+        run: .venv/bin/python -m benchmark.train_risk
+      - name: Replay paired experiment and publish release blockers
+        run: |
+          .venv/bin/python -m benchmark.round2 --out /tmp/eval/round2 --verify ../../docs/results/round2/metrics.json
+          head -n 11 /tmp/eval/round2/REPORT.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -51,5 +57,5 @@ jobs:
         run: docker compose build backend agent
       - name: Check container imports and paths
         run: |
-          docker compose run --rm --no-deps backend .venv/bin/python -c "import index, config; config.load_config()"
-          docker compose run --rm --no-deps agent .venv/bin/python -c "import runpy; runpy.run_path('/app/agent/voice_agent.py')"
+          docker compose run --rm --no-deps backend .venv/bin/python -c "import index, config, risk_model; assert risk_model.MODEL; config.load_config()"
+          docker compose run --rm --no-deps agent .venv/bin/python -c "import runpy, risk_model; assert risk_model.MODEL; runpy.run_path('/app/agent/voice_agent.py')"
