@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 264" width="960" height="264" role="img" aria-labelledby="title desc">
+  <title id="title">Distress recall on the DoseLuma synthetic holdout</title>
+  <desc id="desc">Seven of twenty distress cases were detected by policy 2.1. Revised rules identified seven more, and the local model caught three additional cases. Seventeen of twenty is one short of the target.</desc>
+  <rect x="1" y="1" width="958" height="262" rx="15" fill="#f7f9fc" stroke="#d7e0eb"/>
+  <g font-family="Segoe UI, Arial, sans-serif" fill="#112c45">
+    <text x="26" y="38" font-size="22" font-weight="700">Distress recall</text>
+    <text x="713" y="36" font-size="16" text-anchor="middle" fill="#465970" font-weight="600">90% target</text>
+    <path d="M713 45v151" stroke="#51667b" stroke-dasharray="4 3" stroke-width="2"/>
+    <g transform="translate(0 56)">
+      <text x="26" y="22" font-size="19" font-weight="500">Previous policy</text>
+      <rect x="212" width="22" height="28" rx="4" fill="#305c9c"/>
+      <rect x="240" width="22" height="28" rx="4" fill="#305c9c"/>
+      <rect x="268" width="22" height="28" rx="4" fill="#305c9c"/>
+      <rect x="296" width="22" height="28" rx="4" fill="#305c9c"/>
+      <rect x="324" width="22" height="28" rx="4" fill="#305c9c"/>
+      <rect x="352" width="22" height="28" rx="4" fill="#305c9c"/>
+      <rect x="380" width="22" height="28" rx="4" fill="#305c9c"/>
+      <rect x="408" width="22" height="28" rx="4" fill="#dce3ec"/>
+      <rect x="436" width="22" height="28" rx="4" fill="#dce3ec"/>
+      <rect x="464" width="22" height="28" rx="4" fill="#dce3ec"/>
+      <rect x="492" width="22" height="28" rx="4" fill="#dce3ec"/>
+      <rect x="520" width="22" height="28" rx="4" fill="#dce3ec"/>
+      <rect x="548" width="22" height="28" rx="4" fill="#dce3ec"/>
+      <rect x="576" width="22" height="28" rx="4" fill="#dce3ec"/>
+      <rect x="604" width="22" height="28" rx="4" fill="#dce3ec"/>
+      <rect x="632" width="22" height="28" rx="4" fill="#dce3ec"/>
+      <rect x="660" width="22" height="28" rx="4" fill="#dce3ec"/>
+      <rect x="688" width="22" height="28" rx="4" fill="#dce3ec"/>
+      <rect x="716" width="22" height="28" rx="4" fill="#dce3ec"/>
+      <rect x="744" width="22" height="28" rx="4" fill="#dce3ec"/>
+      <text x="855" y="21" font-size="18" text-anchor="end" fill="#465970">7 / 20</text>
+      <text x="933" y="23" font-size="25" text-anchor="end" font-weight="700">35%</text>
+    </g>
+    <g transform="translate(0 108)">
+      <text x="26" y="22" font-size="19" font-weight="500">Revised rules</text>
+      <rect x="212" width="22" height="28" rx="4" fill="#305c9c"/>
+      <rect x="240" width="22" height="28" rx="4" fill="#305c9c"/>
+      <rect x="268" width="22" height="28" rx="4" fill="#305c9c"/>
+      <rect x="296" width="22" height="28" rx="4" fill="#305c9c"/>
+      <rect x="324" width="22" height="28" rx="4" fill="#305c9c"/>
+      <rect x="352" width="22" height="28" rx="4" fill="#305c9c"/>
+      <rect x="380" width="22" height="28" rx="4" fill="#305c9c"/>
+      <rect x="408" width="22" height="28" rx="4" fill="#007f74"/>
+      <rect x="436" width="22" height="28" rx="4" fill="#007f74"/>
+      <rect x="464" width="22" height="28" rx="4" fill="#007f74"/>
+      <rect x="492" width="22" height="28" rx="4" fill="#007f74"/>
+      <rect x="520" width="22" height="28" rx="4" fill="#007f74"/>
+      <rect x="548" width="22" height="28" rx="4" fill="#007f74"/>
+      <rect x="576" width="22" height="28" rx="4" fill="#007f74"/>
+      <rect x="604" width="22" height="28" rx="4" fill="#dce3ec"/>
+      <rect x="632" width="22" height="28" rx="4" fill="#dce3ec"/>
+      <rect x="660" width="22" height="28" rx="4" fill="#dce3ec"/>
+      <rect x="688" width="22" height="28" rx="4" fill="#dce3ec"/>
+      <rect x="716" width="22" height="28" rx="4" fill="#dce3ec"/>
+      <rect x="744" width="22" height="28" rx="4" fill="#dce3ec"/>
+      <text x="855" y="21" font-size="18" text-anchor="end" fill="#465970">14 / 20</text>
+      <text x="933" y="23" font-size="25" text-anchor="end" font-weight="700">70%</text>
+    </g>
+    <g transform="translate(0 160)">
+      <text x="26" y="22" font-size="19" font-weight="700">Rules + local ML</text>
+      <rect x="212" width="22" height="28" rx="4" fill="#305c9c"/>
+      <rect x="240" width="22" height="28" rx="4" fill="#305c9c"/>
+      <rect x="268" width="22" height="28" rx="4" fill="#305c9c"/>
+      <rect x="296" width="22" height="28" rx="4" fill="#305c9c"/>
+      <rect x="324" width="22" height="28" rx="4" fill="#305c9c"/>
+      <rect x="352" width="22" height="28" rx="4" fill="#305c9c"/>
+      <rect x="380" width="22" height="28" rx="4" fill="#305c9c"/>
+      <rect x="408" width="22" height="28" rx="4" fill="#007f74"/>
+      <rect x="436" width="22" height="28" rx="4" fill="#007f74"/>
+      <rect x="464" width="22" height="28" rx="4" fill="#007f74"/>
+      <rect x="492" width="22" height="28" rx="4" fill="#007f74"/>
+      <rect x="520" width="22" height="28" rx="4" fill="#007f74"/>
+      <rect x="548" width="22" height="28" rx="4" fill="#007f74"/>
+      <rect x="576" width="22" height="28" rx="4" fill="#007f74"/>
+      <rect x="604" width="22" height="28" rx="4" fill="#7953b8"/>
+      <rect x="632" width="22" height="28" rx="4" fill="#7953b8"/>
+      <rect x="660" width="22" height="28" rx="4" fill="#7953b8"/>
+      <rect x="688" width="22" height="28" rx="4" fill="#dce3ec"/>
+      <rect x="716" width="22" height="28" rx="4" fill="#dce3ec"/>
+      <rect x="744" width="22" height="28" rx="4" fill="#dce3ec"/>
+      <text x="855" y="21" font-size="18" text-anchor="end" fill="#465970">17 / 20</text>
+      <text x="933" y="23" font-size="25" text-anchor="end" font-weight="700">85%</text>
+    </g>
+    <path d="M26 207h908" stroke="#d7e0eb"/>
+    <g font-size="16" fill="#334b63">
+      <rect x="26" y="228" width="14" height="14" rx="3" fill="#305c9c"/>
+      <text x="49" y="241">Previous detections</text>
+      <rect x="252" y="228" width="14" height="14" rx="3" fill="#007f74"/>
+      <text x="275" y="241">Added by revised rules</text>
+      <rect x="518" y="228" width="14" height="14" rx="3" fill="#7953b8"/>
+      <text x="541" y="241">Added by local model</text>
+      <rect x="794" y="228" width="14" height="14" rx="3" fill="#dce3ec"/>
+      <text x="817" y="241">Missed</text>
+    </g>
+  </g>
+</svg>
